@@ -445,7 +445,6 @@ pub fn generate(endpoint: &str, model: &str, prompt: &str) -> Result<String, Str
 /// caller (e.g. an SSE endpoint) can forward tokens live instead of blocking for the whole answer.
 /// Same think-aware discipline (`think:false` for thinking models). Ollama only. Returns the full text.
 pub fn generate_stream<F: FnMut(&str)>(endpoint: &str, model: &str, prompt: &str, mut on_token: F) -> Result<String, String> {
-    use std::io::BufRead;
     let thinking = crate::serve::thinking_model(model);
     let secs: u64 = std::env::var("FLUX_MOE_TIMEOUT_S").ok().and_then(|s| s.parse().ok())
         .unwrap_or(if thinking { 600 } else { 120 });
@@ -457,19 +456,64 @@ pub fn generate_stream<F: FnMut(&str)>(endpoint: &str, model: &str, prompt: &str
         .json(&body)
         .send().map_err(|e| format!("connect {endpoint}: {e}"))?
         .error_for_status().map_err(|e| format!("http: {e}"))?;
-    let reader = std::io::BufReader::new(resp);
+    read_generate_stream(std::io::BufReader::new(resp), secs, &mut on_token)
+}
+
+/// The NDJSON half of [`generate_stream`], split out so it can be tested without a model.
+/// 2026-11-26: an `{"error":…}` line used to be skipped, and a stream cut by the timeout or a dropped
+/// connection returned `Ok` with half an answer, so a caller showed a truncated file as finished.
+/// Both are now `Err`; the words that did arrive were already handed to `on_token`.
+fn read_generate_stream<R: std::io::BufRead, F: FnMut(&str)>(reader: R, secs: u64, on_token: &mut F) -> Result<String, String> {
     let mut full = String::new();
     for line in reader.lines() {
-        let line = match line { Ok(l) => l, Err(_) => break };
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => return Err(format!("stream cut after {} chars (timeout {secs} s or dropped connection): {e}", full.len())),
+        };
         if line.trim().is_empty() { continue; }
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+            if let Some(e) = v.get("error").and_then(|x| x.as_str()) {
+                return Err(format!("ollama: {e}"));
+            }
             if let Some(tok) = v.get("response").and_then(|x| x.as_str()) {
                 if !tok.is_empty() { full.push_str(tok); on_token(tok); }
             }
-            if v.get("done").and_then(|x| x.as_bool()) == Some(true) { break; }
+            if v.get("done").and_then(|x| x.as_bool()) == Some(true) { return Ok(full); }
         }
     }
-    Ok(full)
+    Err(format!("stream ended before the model finished ({} chars arrived)", full.len()))
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::read_generate_stream;
+
+    fn run(body: &str) -> (Result<String, String>, Vec<String>) {
+        let mut got = Vec::new();
+        let r = read_generate_stream(std::io::Cursor::new(body.as_bytes()), 5, &mut |t: &str| got.push(t.to_string()));
+        (r, got)
+    }
+
+    #[test]
+    fn tokens_arrive_in_order_and_done_ends_it() {
+        let (r, got) = run("{\"response\":\"Hel\"}\n\n{\"response\":\"lo\"}\n{\"response\":\"\",\"done\":true}\n{\"response\":\"ignored\"}\n");
+        assert_eq!(r.unwrap(), "Hello");
+        assert_eq!(got, vec!["Hel", "lo"]);
+    }
+
+    #[test]
+    fn an_error_line_is_an_error_not_an_empty_answer() {
+        let (r, got) = run("{\"response\":\"a\"}\n{\"error\":\"model requires more system memory\"}\n");
+        assert_eq!(r.unwrap_err(), "ollama: model requires more system memory");
+        assert_eq!(got, vec!["a"], "the word that arrived was still delivered");
+    }
+
+    #[test]
+    fn a_stream_without_done_is_cut_not_finished() {
+        let (r, _) = run("{\"response\":\"half a fi\"}\n");
+        let e = r.unwrap_err();
+        assert!(e.contains("before the model finished") && e.contains("9 chars"), "{e}");
+    }
 }
 
 /// The `/api/generate` body for [`generate`] and [`generate_stream`].

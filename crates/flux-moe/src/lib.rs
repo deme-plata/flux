@@ -530,7 +530,123 @@ mod stream_tests {
 pub fn ollama_generate_body(model: &str, prompt: &str, stream: bool) -> serde_json::Value {
     let keep_alive = std::env::var("FLUX_MOE_KEEP_ALIVE").ok().filter(|s| !s.trim().is_empty());
     let num_ctx = std::env::var("FLUX_MOE_NUM_CTX").ok().and_then(|s| s.trim().parse::<u32>().ok());
-    ollama_generate_body_with(model, prompt, stream, keep_alive.as_deref().unwrap_or("30m"), num_ctx.unwrap_or(4096))
+    let body = ollama_generate_body_with(model, prompt, stream, keep_alive.as_deref().unwrap_or("30m"), num_ctx.unwrap_or(4096));
+    with_system(body, model_system_prompt(model, prompt))
+}
+
+// ── A model's standing instructions ("its CLAUDE.md") ───────────────────────────────────────────────
+//
+// 2026-11-26 (Viktor: "include the quillon graph water robots methodologies in the claude.md for the new ai
+// model in flux moe"): a model can have a file of standing instructions in `crates/flux-moe/models/`, named after
+// the model (`qwythos-9b:flux` → `qwythos-9b-flux.md`). flux-moe sends it as Ollama's `system` message on every
+// call to that model, from any caller (the cockpit, the CLI, `flux-moe stream`). The files are deliberately NOT
+// called CLAUDE.md: Claude Code loads any CLAUDE.md it finds in a folder it works in, and these are instructions
+// for the local model, not for Claude Code sessions.
+//
+// Topic sections: a line `<!-- when: word, other phrase -->` starts a section that is sent only when the prompt
+// contains one of those words (case-insensitive); the text before the first such line is always sent. Measured
+// 11-26 on Epsilon: this model reads its prompt at 27-37 tok/s on the CPU and re-reads it on every call (its hybrid
+// layers leave ollama nothing to reuse), so the full 1,767-token file cost 48-66 s before every first word. The
+// short core costs a fraction of that; the water-robot method travels only with questions about it.
+//
+// Env: `FLUX_MOE_SYSTEM_FILE=<path>` uses that file for every model; `FLUX_MOE_MODEL_DIR=<dir>` looks elsewhere;
+// `FLUX_MOE_NO_SYSTEM=1` sends none.
+
+/// The file name a model's instructions live under: anything but `[A-Za-z0-9._-]` becomes `-`.
+pub fn model_file_stem(model: &str) -> String {
+    model.trim().chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect()
+}
+
+/// Where flux-moe looks for model instruction files (default: this crate's `models/`, fixed at build time).
+pub fn model_dir() -> std::path::PathBuf {
+    std::env::var("FLUX_MOE_MODEL_DIR").ok().filter(|s| !s.trim().is_empty()).map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/models")))
+}
+
+/// Pure: the core of an instruction file plus the topic sections whose words occur in `prompt`.
+pub fn select_sections(text: &str, prompt: &str) -> String {
+    let p = prompt.to_lowercase();
+    let mut out: Vec<&str> = Vec::new();
+    let mut on = true;
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(words) = t.strip_prefix("<!-- when:").and_then(|r| r.strip_suffix("-->")) {
+            on = words.split(',').map(|w| w.trim().to_lowercase()).any(|w| !w.is_empty() && p.contains(&w));
+            continue;
+        }
+        if on { out.push(line); }
+    }
+    out.join("\n").trim().to_string()
+}
+
+/// The standing instructions for `model` (core + the sections `prompt` asks about), if it has any. Capped at
+/// 32 KB: every byte is prompt the CPU reads before the first word.
+pub fn model_system_prompt(model: &str, prompt: &str) -> Option<String> {
+    if matches!(std::env::var("FLUX_MOE_NO_SYSTEM").as_deref(), Ok("1") | Ok("true")) { return None; }
+    let path = match std::env::var("FLUX_MOE_SYSTEM_FILE").ok().filter(|s| !s.trim().is_empty()) {
+        Some(p) => std::path::PathBuf::from(p),
+        None => model_dir().join(format!("{}.md", model_file_stem(model))),
+    };
+    let text = select_sections(&std::fs::read_to_string(path).ok()?, prompt);
+    let text = text.trim();
+    if text.is_empty() { return None; }
+    let mut end = text.len().min(32 * 1024);
+    while !text.is_char_boundary(end) { end -= 1; }
+    Some(text[..end].to_string())
+}
+
+/// Pure: put a system message into an `/api/generate` body.
+pub fn with_system(mut body: serde_json::Value, system: Option<String>) -> serde_json::Value {
+    if let (Some(s), Some(o)) = (system, body.as_object_mut()) { o.insert("system".into(), serde_json::Value::String(s)); }
+    body
+}
+
+#[cfg(test)]
+mod model_brief_tests {
+    use super::*;
+
+    #[test]
+    fn a_model_name_maps_to_one_file_name() {
+        assert_eq!(model_file_stem("qwythos-9b:flux"), "qwythos-9b-flux");
+        assert_eq!(model_file_stem("chatgpt1/qwythos-9b-claude-mythos-5-1m-abliterated:latest"), "chatgpt1-qwythos-9b-claude-mythos-5-1m-abliterated-latest");
+        assert_eq!(model_file_stem("../../etc/passwd"), "..-..-etc-passwd", "a name cannot climb out of the folder");
+    }
+
+    #[test]
+    fn the_system_message_is_added_only_when_there_is_one() {
+        let b = ollama_generate_body_with("m", "p", false, "5m", 4096);
+        assert!(with_system(b.clone(), None).get("system").is_none());
+        assert_eq!(with_system(b, Some("rules".into()))["system"], serde_json::json!("rules"));
+    }
+
+    #[test]
+    fn a_topic_section_travels_only_with_its_words() {
+        let f = "core rule\n<!-- when: water robot, kelly -->\nwater text\n<!-- when: sigil -->\nsigil text\n";
+        assert_eq!(select_sections(f, "hello"), "core rule");
+        assert_eq!(select_sections(f, "Do the Water Robots work?"), "core rule\nwater text");
+        assert_eq!(select_sections(f, "kelly and SIGIL"), "core rule\nwater text\nsigil text");
+        assert_eq!(select_sections("no markers at all", "x"), "no markers at all");
+    }
+
+    /// The shipped instructions for Viktor's model: a short core on every call (the CPU re-reads it every time),
+    /// and the water robots' method only when asked, ALWAYS with its measured status beside it.
+    #[test]
+    fn the_mythos_instructions_carry_the_water_robots_with_their_measured_status() {
+        let s = std::fs::read_to_string(model_dir().join("qwythos-9b-flux.md")).expect("models/qwythos-9b-flux.md");
+        assert!(s.len() < 12 * 1024, "{} bytes", s.len());
+        let core = select_sections(&s, "Predict the single next best action");
+        assert!(core.len() < 1600, "core {} bytes: it is read before every first word", core.len());
+        for must in ["NO live data", "I don't have a live number here", "proposed, never executed", "separate chains",
+                     "not ChatGPT and not Claude", "return only the file"] {
+            assert!(core.contains(must), "core is missing: {must}");
+        }
+        assert!(!core.contains("Tunneling Octopus"), "the method is not sent with every question");
+        let water = select_sections(&s, "how do the water robots decide a trade?");
+        for must in ["Tunneling Octopus", "Breit-Wigner", "> 66 %", "Kelly", "blocked at all five stages", "0 of 31",
+                     "retired for security on 2026-09-29", "six repairs", "proposal for the owner"] {
+            assert!(water.contains(must), "water section is missing: {must}");
+        }
+    }
 }
 
 /// Pure form of [`ollama_generate_body`] (no env reads), for tests.

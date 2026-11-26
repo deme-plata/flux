@@ -425,16 +425,7 @@ pub fn generate(endpoint: &str, model: &str, prompt: &str) -> Result<String, Str
     let thinking = crate::serve::thinking_model(model);
     let secs: u64 = std::env::var("FLUX_MOE_TIMEOUT_S").ok().and_then(|s| s.parse().ok())
         .unwrap_or(if thinking { 600 } else { 120 });
-    let body = serde_json::json!({
-        "model": model,
-        "prompt": prompt,
-        "stream": false,
-        "think": !thinking,            // disable the reasoning phase for thinking models
-        "keep_alive": "30m",           // stay warm — no 82 GB reload per call (the A100 thrash fix)
-        // num_ctx bounded: short router prompts don't need a huge KV cache, and a 70B's KV at 8k ctx
-        // is what pushed it to 82 GB (couldn't co-reside with qwen). 4k keeps the footprint down.
-        "options": { "temperature": 0, "num_gpu": 999, "num_ctx": 4096 }
-    });
+    let body = ollama_generate_body(model, prompt, false);
     let r: OllamaResp = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(secs))
         .build()
@@ -458,11 +449,7 @@ pub fn generate_stream<F: FnMut(&str)>(endpoint: &str, model: &str, prompt: &str
     let thinking = crate::serve::thinking_model(model);
     let secs: u64 = std::env::var("FLUX_MOE_TIMEOUT_S").ok().and_then(|s| s.parse().ok())
         .unwrap_or(if thinking { 600 } else { 120 });
-    let body = serde_json::json!({
-        "model": model, "prompt": prompt, "stream": true,
-        "think": !thinking, "keep_alive": "30m",
-        "options": { "temperature": 0, "num_gpu": 999, "num_ctx": 4096 }
-    });
+    let body = ollama_generate_body(model, prompt, true);
     let resp = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(secs))
         .build().map_err(|e| e.to_string())?
@@ -483,6 +470,61 @@ pub fn generate_stream<F: FnMut(&str)>(endpoint: &str, model: &str, prompt: &str
         }
     }
     Ok(full)
+}
+
+/// The `/api/generate` body for [`generate`] and [`generate_stream`].
+///
+/// `think` is ALWAYS `false` (2026-11-26). It used to be `!thinking_model(model)`, i.e. `true` for
+/// every model whose name is not qwen3*/deepseek-r1. Ollama 0.20 answers `think:true` to a model
+/// without the thinking capability with HTTP 400 "does not support thinking" (measured on
+/// qwen3:4b-instruct), so the registry's qwen2.5-coder and gemma experts could never answer; and
+/// for a thinking-capable model with another name (e.g. qwythos-9b) it switched the slow hidden
+/// reasoning phase ON. `think:false` is accepted by both kinds of model (measured).
+///
+/// Env: `FLUX_MOE_KEEP_ALIVE` (default `30m`; a CPU box that also builds wants e.g. `5m`, the model
+/// holds ~7 GB while resident) and `FLUX_MOE_NUM_CTX` (default 4096; a whole-file edit wants 8192).
+pub fn ollama_generate_body(model: &str, prompt: &str, stream: bool) -> serde_json::Value {
+    let keep_alive = std::env::var("FLUX_MOE_KEEP_ALIVE").ok().filter(|s| !s.trim().is_empty());
+    let num_ctx = std::env::var("FLUX_MOE_NUM_CTX").ok().and_then(|s| s.trim().parse::<u32>().ok());
+    ollama_generate_body_with(model, prompt, stream, keep_alive.as_deref().unwrap_or("30m"), num_ctx.unwrap_or(4096))
+}
+
+/// Pure form of [`ollama_generate_body`] (no env reads), for tests.
+pub fn ollama_generate_body_with(model: &str, prompt: &str, stream: bool, keep_alive: &str, num_ctx: u32) -> serde_json::Value {
+    serde_json::json!({
+        "model": model,
+        "prompt": prompt,
+        "stream": stream,
+        "think": false,               // never the reasoning phase in a one-shot call (see above)
+        "keep_alive": keep_alive,     // stay warm — no 82 GB reload per call (the A100 thrash fix)
+        // num_ctx bounded: short router prompts don't need a huge KV cache, and a 70B's KV at 8k ctx
+        // is what pushed it to 82 GB (couldn't co-reside with qwen). 4k keeps the footprint down.
+        "options": { "temperature": 0, "num_gpu": 999, "num_ctx": num_ctx }
+    })
+}
+
+#[cfg(test)]
+mod ollama_body_tests {
+    use super::*;
+
+    #[test]
+    fn think_is_false_for_every_kind_of_model() {
+        // non-thinking names (were sent think:true → HTTP 400) and thinking names alike
+        for m in ["qwen2.5-coder:7b", "gemma3:4b", "qwythos-9b:flux", "qwen3:8b", "deepseek-r1:70b"] {
+            let b = ollama_generate_body_with(m, "hi", false, "30m", 4096);
+            assert_eq!(b["think"], serde_json::json!(false), "{m}");
+            assert_eq!(b["model"], serde_json::json!(m));
+        }
+    }
+
+    #[test]
+    fn keep_alive_ctx_and_stream_are_carried() {
+        let b = ollama_generate_body_with("m", "p", true, "5m", 8192);
+        assert_eq!(b["stream"], serde_json::json!(true));
+        assert_eq!(b["keep_alive"], serde_json::json!("5m"));
+        assert_eq!(b["options"]["num_ctx"], serde_json::json!(8192));
+        assert_eq!(b["options"]["temperature"], serde_json::json!(0));
+    }
 }
 
 #[derive(Deserialize)]

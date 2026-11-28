@@ -43,6 +43,10 @@ pub mod cortex;
 pub mod kdc;
 pub mod culture;
 pub mod elevator;
+/// A finished lifetime folded for the 3D explorer's time machine — one row per year, one per
+/// week of the opening ramp, dated events — refused unless the file hash, day order and head
+/// chain all agree with the lifetime's manifest.
+pub mod future;
 /// A lifetime of days on ONE carried building — the chronos run. `sim` proves one
 /// day is deterministic; `life` finds what only accumulation can find: the day
 /// the vault fills, the day the treasury cannot make payroll, and whether the

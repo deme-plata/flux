@@ -19,6 +19,17 @@ flux-p2p = { path = "../flux-p2p", optional = true }
 # Real FIPS-203 ML-KEM-1024 (PQClean via pqcrypto), NOT the flux-kyberkem stub.
 pqcrypto-mlkem = { version = "0.1", optional = true }
 pqcrypto-traits = { version = "0.3", optional = true }
+# Real FIPS-203 ML-KEM-768, PURE RUST (RustCrypto) — builds for wasm32-unknown-unknown, so the
+# browser wallet can seal in the page. Pinned EXACTLY (2026-12-04): every client (web, sigil-top,
+# Android) must derive the same key from the same wallet seed, so no silent version drift.
+# `hazmat` exposes `encapsulate_deterministic`, which we feed 32 fresh OsRng bytes — exactly what
+# the crate's own `encapsulate_with_rng` does — so randomness stays on this crate's `rand 0.8`
+# path (getrandom 0.2 + "js" in the wasm build) and ml-kem's `getrandom` feature stays OFF.
+ml-kem = { version = "=0.3.4", optional = true, default-features = false, features = ["alloc", "hazmat", "zeroize"] }
+
+[dev-dependencies]
+# Test-only: compare ML-KEM outputs against NIST ACVP / IETF LAMPS answers by SHA-256.
+sha2 = "0.10"
 
 [features]
 # Real push transport: bind sealed frames onto flux-p2p gossipsub.
@@ -27,3 +38,6 @@ p2p = ["dep:flux-p2p"]
 # PQ-hybrid sealed box: X25519 + real ML-KEM-1024. Off by default so the core
 # builds without the C-backed pqcrypto toolchain.
 pq = ["dep:pqcrypto-mlkem", "dep:pqcrypto-traits"]
+# PQ-hybrid payment envelope: X25519 + ML-KEM-768 (pure Rust, deterministic from a wallet seed,
+# fits SIGIL's 4,096-byte envelope limit). Independent of `pq` (no C toolchain needed).
+pq768 = ["dep:ml-kem"]

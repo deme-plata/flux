@@ -1,5 +1,41 @@
 # Flux Foundation — Commit Log & Changelog
 
+## v0.45.0 — Editions: a free edition with a core limit, and Flux Certified (2026-12-08)
+
+Flux stays free, with every feature. What changes is how many processor cores a build may use.
+
+- **The free edition.** On a machine's first run Flux records the day. For 7 days it builds at
+  full speed. After that a build runs at most 8 jobs at once. On a machine with 8 cores or fewer
+  nothing changes, and nothing is printed.
+- **Flux Certified.** A certificate, a small signed file, lifts the limit. Flux checks its
+  signature against a key built into the program (Ed25519; a different key from the release key),
+  so the check needs no website and no network. Details: https://fluxapp.xyz/license.html
+- **New commands.** `fluxc license` shows which edition a machine runs; `fluxc license verify FILE`
+  checks a certificate; `fluxc license install FILE` installs one; `fluxc panel` opens the Control
+  Panel for a machine with a certificate. A certificate is looked for in `$FLUX_LICENSE_FILE`,
+  `~/.flux/license/certificate.json` and `/etc/flux/certificate.json`.
+- **Where it is applied.** In one place: the function every cargo that fluxc starts passes
+  through sets the job count. A typed `-j` / `--jobs` above the limit is lowered to it.
+- **It never fails a build.** Every error in the licence code means "free edition".
+- **What it is not.** It is not a lock. Flux is MIT OR Apache-2.0, and plain cargo underneath is
+  not limited. Builds spread over several machines are not covered by the limit yet.
+- Measured with the built program on a throwaway project of 16 pieces that wait 3 s each, on a
+  48-core server: full speed 3.3 s; limited 6.5 s (also with `-j 48` typed and with
+  `CARGO_BUILD_JOBS=48`); with a valid certificate 3.3 s; with one letter of it changed 6.5 s.
+
+Also in this release, committed since v0.44.0:
+
+- **flux-moe**: a model's standing instructions file, sent as the system message; `think:false`
+  is always sent to Ollama; a cut stream or an Ollama error line is reported as an error.
+- **flux-legacy**: the referee no longer wedges on a reading kept through an outage; an offline
+  supply census of a database copy; the producers ward and the decentralisation meter.
+- **flux-swarm-secret**: a post-quantum payment envelope, X25519 + ML-KEM-768 (feature `pq768`).
+- **flux-soneium**: Polygon (137) and existing-pair commands.
+- **flux-skyskraber**: `future.rs`, 256 measured years folded for the 3D time machine.
+- **flux-arxiv-latex**: new paper and brief generators.
+
+Not in this release: the uncommitted work other lanes keep in the shared tree.
+
 ## v0.44.0 — The CODATA release: physics numbers you can recompute (2026-11-18)
 
 Until now the physical constants in Flux were typed in by hand, and nothing checked them against

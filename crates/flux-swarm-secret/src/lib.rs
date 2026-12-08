@@ -31,7 +31,9 @@
 //! input AND **bind the ML-KEM ciphertext** (`ct_mlkem`) into it too, so an attacker
 //! cannot swap the ML-KEM component (re-encryption attack). Concatenation — not XOR —
 //! preserves break-both security: an attacker must break X25519 AND ML-KEM to recover
-//! the key. This leg MUST use a real ML-KEM crate (`pqcrypto-mlkem` / `ml-kem`). The
+//! the key. (2026-12-04: the SIGIL payment-envelope form of this — X25519 + ML-KEM-768, pure
+//! Rust, keys derived from a wallet seed, 3,495-byte v7 envelope — is module `hybrid768`, feature
+//! `pq768`.) This leg MUST use a real ML-KEM crate (`pqcrypto-mlkem` / `ml-kem`). The
 //! in-tree `flux-kyberkem` crate is a STUB — its `encapsulate` returns an all-zero
 //! shared secret and ignores the public key, giving every peer the same null key and
 //! ZERO secrecy. Do NOT wire it.
@@ -40,6 +42,9 @@ pub mod auth;
 pub mod bus;
 #[cfg(feature = "pq")]
 pub mod hybrid;
+/// X25519 + ML-KEM-768 payment envelope (pure Rust, seed-derived keys, fits a 4,096-byte door).
+#[cfg(feature = "pq768")]
+pub mod hybrid768;
 pub mod replay;
 
 use chacha20poly1305::{
@@ -130,8 +135,9 @@ pub struct SealedEnvelope {
     pub eph_pk: String,
     /// AEAD ciphertext + 16-byte Poly1305 tag (hex).
     pub ct: String,
-    /// ML-KEM-1024 encapsulation ciphertext (hex). Present ONLY for the PQ-hybrid
-    /// suite; omitted on the wire for the X25519-only suite (backward compatible).
+    /// ML-KEM encapsulation ciphertext (hex): 1,568 bytes for `hybrid::SUITE_HYBRID`
+    /// (ML-KEM-1024), 1,088 for `hybrid768::SUITE_HYBRID768` (ML-KEM-768). Present ONLY for a
+    /// PQ-hybrid suite; omitted on the wire for the X25519-only suite (backward compatible).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kem_ct: Option<String>,
 }
@@ -202,7 +208,8 @@ pub fn open(env: &SealedEnvelope, id: &SecretIdentity) -> Result<Vec<u8>, Secret
 /// Domain for the one-byte view tag (2026-10-16, SIGIL 1M-users step 2).
 const VIEW_TAG_CTX: &str = "flux-swarm-secret v1 sealed-box x25519 view-tag";
 
-fn view_tag_from(ss: &[u8; 32], eph_pk: &[u8; 32], recipient_pk: &[u8; 32]) -> u8 {
+/// `pub(crate)` so the `hybrid768` module can emit a tag byte-identical to this suite's.
+pub(crate) fn view_tag_from(ss: &[u8; 32], eph_pk: &[u8; 32], recipient_pk: &[u8; 32]) -> u8 {
     let mut km = Vec::with_capacity(96);
     km.extend_from_slice(ss);
     km.extend_from_slice(eph_pk);

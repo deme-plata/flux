@@ -341,6 +341,43 @@ fn main() {
                 stability::Verdict::StableForNow => 0,
             });
         }
+        // PRODUCER WARD — what stands between this node and a second block producer (static)
+        //   flux-legacy producers <root> [--no-money] [--json]     exit 1 while any blocker remains
+        "producers" => {
+            let r = flux_legacy::producers::scan(target, !args.iter().any(|a| a == "--no-money"));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            } else {
+                println!("{}", flux_legacy::producers::render_text(&r));
+            }
+            std::process::exit(if r.blockers > 0 { 1 } else { 0 });
+        }
+        // DECENTRALIZATION METER — how many producers really make the blocks (live, read-only)
+        //   flux-legacy decentral <node-url> [--peer URL]... [--window 200] [--compare 50] [--pause-ms 20] [--json]
+        //   exit: 0 shared · 1 one producer makes over half · 2 unreadable · 3 FORKED
+        "decentral" => {
+            let n = |f: &str, d: u64| arg_val(&args, f).and_then(|v| v.parse().ok()).unwrap_or(d);
+            let peers: Vec<String> = args
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.as_str() == "--peer")
+                .filter_map(|(i, _)| args.get(i + 1).cloned())
+                .collect();
+            match flux_legacy::decentral::run(target, &peers, n("--window", 200), n("--compare", 50), n("--pause-ms", 20)) {
+                Ok(r) => {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+                    } else {
+                        println!("{}", flux_legacy::decentral::render(&r));
+                    }
+                    std::process::exit(flux_legacy::decentral::exit_code(&r));
+                }
+                Err(e) => {
+                    eprintln!("flux-legacy decentral: {e}");
+                    std::process::exit(2);
+                }
+            }
+        }
         // MONEY WARD — who writes the balance store, and which entry points skip the paid-once mark
         //   flux-legacy money <root> [--key K] [--guard a,b] [--all] [--json]
         "money" => {
@@ -381,6 +418,30 @@ fn main() {
                     eprintln!("flux-legacy shadow: {e}");
                     std::process::exit(2);
                 }
+            }
+        }
+        // SUPPLY — offline: a DB copy's wallet balances from `ldb scan --value_hex` text (read-only)
+        //   flux-legacy supply <scan.txt> [--against <older-scan.txt>] [--top 20] [--json]
+        "supply" => {
+            use flux_legacy::supply::{diff, parse, render};
+            let read = |p: &str| {
+                std::fs::read_to_string(p).unwrap_or_else(|e| {
+                    eprintln!("flux-legacy supply: cannot read {p}: {e}");
+                    std::process::exit(2);
+                })
+            };
+            let top = arg_val(&args, "--top").and_then(|v| v.parse::<usize>().ok()).unwrap_or(20);
+            let now = parse(&read(target));
+            let older = arg_val(&args, "--against").map(|p| parse(&read(&p)));
+            let d = older.as_ref().map(|o| diff(o, &now, top));
+            if json {
+                let out = serde_json::json!({ "census": now, "largest": flux_legacy::supply::largest(&now, top), "against": d });
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else {
+                print!("{}", render(&now, top, d.as_ref()));
+            }
+            if now.wallets.is_empty() {
+                std::process::exit(1); // an empty scan is a failed read, not a zero supply
             }
         }
         // REFEREE — live: supply growth vs the headers' minted sum, sliding window (read-only)

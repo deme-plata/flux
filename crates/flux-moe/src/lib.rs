@@ -425,16 +425,7 @@ pub fn generate(endpoint: &str, model: &str, prompt: &str) -> Result<String, Str
     let thinking = crate::serve::thinking_model(model);
     let secs: u64 = std::env::var("FLUX_MOE_TIMEOUT_S").ok().and_then(|s| s.parse().ok())
         .unwrap_or(if thinking { 600 } else { 120 });
-    let body = serde_json::json!({
-        "model": model,
-        "prompt": prompt,
-        "stream": false,
-        "think": !thinking,            // disable the reasoning phase for thinking models
-        "keep_alive": "30m",           // stay warm — no 82 GB reload per call (the A100 thrash fix)
-        // num_ctx bounded: short router prompts don't need a huge KV cache, and a 70B's KV at 8k ctx
-        // is what pushed it to 82 GB (couldn't co-reside with qwen). 4k keeps the footprint down.
-        "options": { "temperature": 0, "num_gpu": 999, "num_ctx": 4096 }
-    });
+    let body = ollama_generate_body(model, prompt, false);
     let r: OllamaResp = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(secs))
         .build()
@@ -454,15 +445,10 @@ pub fn generate(endpoint: &str, model: &str, prompt: &str) -> Result<String, Str
 /// caller (e.g. an SSE endpoint) can forward tokens live instead of blocking for the whole answer.
 /// Same think-aware discipline (`think:false` for thinking models). Ollama only. Returns the full text.
 pub fn generate_stream<F: FnMut(&str)>(endpoint: &str, model: &str, prompt: &str, mut on_token: F) -> Result<String, String> {
-    use std::io::BufRead;
     let thinking = crate::serve::thinking_model(model);
     let secs: u64 = std::env::var("FLUX_MOE_TIMEOUT_S").ok().and_then(|s| s.parse().ok())
         .unwrap_or(if thinking { 600 } else { 120 });
-    let body = serde_json::json!({
-        "model": model, "prompt": prompt, "stream": true,
-        "think": !thinking, "keep_alive": "30m",
-        "options": { "temperature": 0, "num_gpu": 999, "num_ctx": 4096 }
-    });
+    let body = ollama_generate_body(model, prompt, true);
     let resp = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(secs))
         .build().map_err(|e| e.to_string())?
@@ -470,19 +456,235 @@ pub fn generate_stream<F: FnMut(&str)>(endpoint: &str, model: &str, prompt: &str
         .json(&body)
         .send().map_err(|e| format!("connect {endpoint}: {e}"))?
         .error_for_status().map_err(|e| format!("http: {e}"))?;
-    let reader = std::io::BufReader::new(resp);
+    read_generate_stream(std::io::BufReader::new(resp), secs, &mut on_token)
+}
+
+/// The NDJSON half of [`generate_stream`], split out so it can be tested without a model.
+/// 2026-11-26: an `{"error":…}` line used to be skipped, and a stream cut by the timeout or a dropped
+/// connection returned `Ok` with half an answer, so a caller showed a truncated file as finished.
+/// Both are now `Err`; the words that did arrive were already handed to `on_token`.
+fn read_generate_stream<R: std::io::BufRead, F: FnMut(&str)>(reader: R, secs: u64, on_token: &mut F) -> Result<String, String> {
     let mut full = String::new();
     for line in reader.lines() {
-        let line = match line { Ok(l) => l, Err(_) => break };
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => return Err(format!("stream cut after {} chars (timeout {secs} s or dropped connection): {e}", full.len())),
+        };
         if line.trim().is_empty() { continue; }
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+            if let Some(e) = v.get("error").and_then(|x| x.as_str()) {
+                return Err(format!("ollama: {e}"));
+            }
             if let Some(tok) = v.get("response").and_then(|x| x.as_str()) {
                 if !tok.is_empty() { full.push_str(tok); on_token(tok); }
             }
-            if v.get("done").and_then(|x| x.as_bool()) == Some(true) { break; }
+            if v.get("done").and_then(|x| x.as_bool()) == Some(true) { return Ok(full); }
         }
     }
-    Ok(full)
+    Err(format!("stream ended before the model finished ({} chars arrived)", full.len()))
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::read_generate_stream;
+
+    fn run(body: &str) -> (Result<String, String>, Vec<String>) {
+        let mut got = Vec::new();
+        let r = read_generate_stream(std::io::Cursor::new(body.as_bytes()), 5, &mut |t: &str| got.push(t.to_string()));
+        (r, got)
+    }
+
+    #[test]
+    fn tokens_arrive_in_order_and_done_ends_it() {
+        let (r, got) = run("{\"response\":\"Hel\"}\n\n{\"response\":\"lo\"}\n{\"response\":\"\",\"done\":true}\n{\"response\":\"ignored\"}\n");
+        assert_eq!(r.unwrap(), "Hello");
+        assert_eq!(got, vec!["Hel", "lo"]);
+    }
+
+    #[test]
+    fn an_error_line_is_an_error_not_an_empty_answer() {
+        let (r, got) = run("{\"response\":\"a\"}\n{\"error\":\"model requires more system memory\"}\n");
+        assert_eq!(r.unwrap_err(), "ollama: model requires more system memory");
+        assert_eq!(got, vec!["a"], "the word that arrived was still delivered");
+    }
+
+    #[test]
+    fn a_stream_without_done_is_cut_not_finished() {
+        let (r, _) = run("{\"response\":\"half a fi\"}\n");
+        let e = r.unwrap_err();
+        assert!(e.contains("before the model finished") && e.contains("9 chars"), "{e}");
+    }
+}
+
+/// The `/api/generate` body for [`generate`] and [`generate_stream`].
+///
+/// `think` is ALWAYS `false` (2026-11-26). It used to be `!thinking_model(model)`, i.e. `true` for
+/// every model whose name is not qwen3*/deepseek-r1. Ollama 0.20 answers `think:true` to a model
+/// without the thinking capability with HTTP 400 "does not support thinking" (measured on
+/// qwen3:4b-instruct), so the registry's qwen2.5-coder and gemma experts could never answer; and
+/// for a thinking-capable model with another name (e.g. qwythos-9b) it switched the slow hidden
+/// reasoning phase ON. `think:false` is accepted by both kinds of model (measured).
+///
+/// Env: `FLUX_MOE_KEEP_ALIVE` (default `30m`; a CPU box that also builds wants e.g. `5m`, the model
+/// holds ~7 GB while resident) and `FLUX_MOE_NUM_CTX` (default 4096; a whole-file edit wants 8192).
+pub fn ollama_generate_body(model: &str, prompt: &str, stream: bool) -> serde_json::Value {
+    let keep_alive = std::env::var("FLUX_MOE_KEEP_ALIVE").ok().filter(|s| !s.trim().is_empty());
+    let num_ctx = std::env::var("FLUX_MOE_NUM_CTX").ok().and_then(|s| s.trim().parse::<u32>().ok());
+    let body = ollama_generate_body_with(model, prompt, stream, keep_alive.as_deref().unwrap_or("30m"), num_ctx.unwrap_or(4096));
+    with_system(body, model_system_prompt(model, prompt))
+}
+
+// ── A model's standing instructions ("its CLAUDE.md") ───────────────────────────────────────────────
+//
+// 2026-11-26 (Viktor: "include the quillon graph water robots methodologies in the claude.md for the new ai
+// model in flux moe"): a model can have a file of standing instructions in `crates/flux-moe/models/`, named after
+// the model (`qwythos-9b:flux` → `qwythos-9b-flux.md`). flux-moe sends it as Ollama's `system` message on every
+// call to that model, from any caller (the cockpit, the CLI, `flux-moe stream`). The files are deliberately NOT
+// called CLAUDE.md: Claude Code loads any CLAUDE.md it finds in a folder it works in, and these are instructions
+// for the local model, not for Claude Code sessions.
+//
+// Topic sections: a line `<!-- when: word, other phrase -->` starts a section that is sent only when the prompt
+// contains one of those words (case-insensitive); the text before the first such line is always sent. Measured
+// 11-26 on Epsilon: this model reads its prompt at 27-37 tok/s on the CPU and re-reads it on every call (its hybrid
+// layers leave ollama nothing to reuse), so the full 1,767-token file cost 48-66 s before every first word. The
+// short core costs a fraction of that; the water-robot method travels only with questions about it.
+//
+// Env: `FLUX_MOE_SYSTEM_FILE=<path>` uses that file for every model; `FLUX_MOE_MODEL_DIR=<dir>` looks elsewhere;
+// `FLUX_MOE_NO_SYSTEM=1` sends none.
+
+/// The file name a model's instructions live under: anything but `[A-Za-z0-9._-]` becomes `-`.
+pub fn model_file_stem(model: &str) -> String {
+    model.trim().chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect()
+}
+
+/// Where flux-moe looks for model instruction files (default: this crate's `models/`, fixed at build time).
+pub fn model_dir() -> std::path::PathBuf {
+    std::env::var("FLUX_MOE_MODEL_DIR").ok().filter(|s| !s.trim().is_empty()).map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/models")))
+}
+
+/// Pure: the core of an instruction file plus the topic sections whose words occur in `prompt`.
+pub fn select_sections(text: &str, prompt: &str) -> String {
+    let p = prompt.to_lowercase();
+    let mut out: Vec<&str> = Vec::new();
+    let mut on = true;
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(words) = t.strip_prefix("<!-- when:").and_then(|r| r.strip_suffix("-->")) {
+            on = words.split(',').map(|w| w.trim().to_lowercase()).any(|w| !w.is_empty() && p.contains(&w));
+            continue;
+        }
+        if on { out.push(line); }
+    }
+    out.join("\n").trim().to_string()
+}
+
+/// The standing instructions for `model` (core + the sections `prompt` asks about), if it has any. Capped at
+/// 32 KB: every byte is prompt the CPU reads before the first word.
+pub fn model_system_prompt(model: &str, prompt: &str) -> Option<String> {
+    if matches!(std::env::var("FLUX_MOE_NO_SYSTEM").as_deref(), Ok("1") | Ok("true")) { return None; }
+    let path = match std::env::var("FLUX_MOE_SYSTEM_FILE").ok().filter(|s| !s.trim().is_empty()) {
+        Some(p) => std::path::PathBuf::from(p),
+        None => model_dir().join(format!("{}.md", model_file_stem(model))),
+    };
+    let text = select_sections(&std::fs::read_to_string(path).ok()?, prompt);
+    let text = text.trim();
+    if text.is_empty() { return None; }
+    let mut end = text.len().min(32 * 1024);
+    while !text.is_char_boundary(end) { end -= 1; }
+    Some(text[..end].to_string())
+}
+
+/// Pure: put a system message into an `/api/generate` body.
+pub fn with_system(mut body: serde_json::Value, system: Option<String>) -> serde_json::Value {
+    if let (Some(s), Some(o)) = (system, body.as_object_mut()) { o.insert("system".into(), serde_json::Value::String(s)); }
+    body
+}
+
+#[cfg(test)]
+mod model_brief_tests {
+    use super::*;
+
+    #[test]
+    fn a_model_name_maps_to_one_file_name() {
+        assert_eq!(model_file_stem("qwythos-9b:flux"), "qwythos-9b-flux");
+        assert_eq!(model_file_stem("chatgpt1/qwythos-9b-claude-mythos-5-1m-abliterated:latest"), "chatgpt1-qwythos-9b-claude-mythos-5-1m-abliterated-latest");
+        assert_eq!(model_file_stem("../../etc/passwd"), "..-..-etc-passwd", "a name cannot climb out of the folder");
+    }
+
+    #[test]
+    fn the_system_message_is_added_only_when_there_is_one() {
+        let b = ollama_generate_body_with("m", "p", false, "5m", 4096);
+        assert!(with_system(b.clone(), None).get("system").is_none());
+        assert_eq!(with_system(b, Some("rules".into()))["system"], serde_json::json!("rules"));
+    }
+
+    #[test]
+    fn a_topic_section_travels_only_with_its_words() {
+        let f = "core rule\n<!-- when: water robot, kelly -->\nwater text\n<!-- when: sigil -->\nsigil text\n";
+        assert_eq!(select_sections(f, "hello"), "core rule");
+        assert_eq!(select_sections(f, "Do the Water Robots work?"), "core rule\nwater text");
+        assert_eq!(select_sections(f, "kelly and SIGIL"), "core rule\nwater text\nsigil text");
+        assert_eq!(select_sections("no markers at all", "x"), "no markers at all");
+    }
+
+    /// The shipped instructions for Viktor's model: a short core on every call (the CPU re-reads it every time),
+    /// and the water robots' method only when asked, ALWAYS with its measured status beside it.
+    #[test]
+    fn the_mythos_instructions_carry_the_water_robots_with_their_measured_status() {
+        let s = std::fs::read_to_string(model_dir().join("qwythos-9b-flux.md")).expect("models/qwythos-9b-flux.md");
+        assert!(s.len() < 12 * 1024, "{} bytes", s.len());
+        let core = select_sections(&s, "Predict the single next best action");
+        assert!(core.len() < 1600, "core {} bytes: it is read before every first word", core.len());
+        for must in ["NO live data", "I don't have a live number here", "proposed, never executed", "separate chains",
+                     "not ChatGPT and not Claude", "return only the file"] {
+            assert!(core.contains(must), "core is missing: {must}");
+        }
+        assert!(!core.contains("Tunneling Octopus"), "the method is not sent with every question");
+        let water = select_sections(&s, "how do the water robots decide a trade?");
+        for must in ["Tunneling Octopus", "Breit-Wigner", "> 66 %", "Kelly", "blocked at all five stages", "0 of 31",
+                     "retired for security on 2026-09-29", "six repairs", "proposal for the owner"] {
+            assert!(water.contains(must), "water section is missing: {must}");
+        }
+    }
+}
+
+/// Pure form of [`ollama_generate_body`] (no env reads), for tests.
+pub fn ollama_generate_body_with(model: &str, prompt: &str, stream: bool, keep_alive: &str, num_ctx: u32) -> serde_json::Value {
+    serde_json::json!({
+        "model": model,
+        "prompt": prompt,
+        "stream": stream,
+        "think": false,               // never the reasoning phase in a one-shot call (see above)
+        "keep_alive": keep_alive,     // stay warm — no 82 GB reload per call (the A100 thrash fix)
+        // num_ctx bounded: short router prompts don't need a huge KV cache, and a 70B's KV at 8k ctx
+        // is what pushed it to 82 GB (couldn't co-reside with qwen). 4k keeps the footprint down.
+        "options": { "temperature": 0, "num_gpu": 999, "num_ctx": num_ctx }
+    })
+}
+
+#[cfg(test)]
+mod ollama_body_tests {
+    use super::*;
+
+    #[test]
+    fn think_is_false_for_every_kind_of_model() {
+        // non-thinking names (were sent think:true → HTTP 400) and thinking names alike
+        for m in ["qwen2.5-coder:7b", "gemma3:4b", "qwythos-9b:flux", "qwen3:8b", "deepseek-r1:70b"] {
+            let b = ollama_generate_body_with(m, "hi", false, "30m", 4096);
+            assert_eq!(b["think"], serde_json::json!(false), "{m}");
+            assert_eq!(b["model"], serde_json::json!(m));
+        }
+    }
+
+    #[test]
+    fn keep_alive_ctx_and_stream_are_carried() {
+        let b = ollama_generate_body_with("m", "p", true, "5m", 8192);
+        assert_eq!(b["stream"], serde_json::json!(true));
+        assert_eq!(b["keep_alive"], serde_json::json!("5m"));
+        assert_eq!(b["options"]["num_ctx"], serde_json::json!(8192));
+        assert_eq!(b["options"]["temperature"], serde_json::json!(0));
+    }
 }
 
 #[derive(Deserialize)]

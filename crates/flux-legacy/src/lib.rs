@@ -8,6 +8,10 @@
 //! Shared shape lives here so every lane (LEGACY-1..6) builds against the same types.
 
 pub mod analyze;
+/// WARD: what stands between this node and a second block producer? (static, file:line evidence)
+pub mod producers;
+/// WARD: how many producers actually make this chain's blocks? (live, read-only)
+pub mod decentral;
 /// BETA 2: multi-language — detect language(s) from markers/extensions + language-agnostic survey
 /// (files/LOC/god-files) so flux-legacy works on ANY repo, not just Rust/cargo.
 pub mod lang;
@@ -84,6 +88,9 @@ pub mod referee;
 /// SHADOW over SIGIL-style roots (2026-11-02): wallet (QUG + tokens) / dex / contract roots built OFF
 /// the node from /api/v1/sync/full-state, two nodes compared at EQUAL height, every differing account named.
 pub mod quillon_roots;
+/// SUPPLY (2026-12-01): read-only accounting of a Quillon DB COPY from `ldb scan` text — exact QUG sum,
+/// balance_root_v1 (to pin the copy to a header), and the per-wallet difference between two copies.
+pub mod supply;
 
 use serde::{Deserialize, Serialize};
 

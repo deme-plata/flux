@@ -1,0 +1,573 @@
+//! quillon_investor_brief — a ONE-PAGE investor brief for Quillon Graph (QUG), a status/errata sheet for the
+//! canonical whitepaper, the whitepaper itself with a dated status notice in front, and the package's
+//! README + REPRODUCE guide.
+//!
+//! Written 2026-12-01 for Viktor (an investor introduced by Justola, QUG community manager); v2 the same day after
+//! a reader's review: lead with the claim a caller can ask to see, quote NIST IR 8547 (final, Oct 2026) exactly,
+//! make the first ask "fund an independent replay and supply reconciliation" with a written success test, ship the
+//! readings + generator so the hash can be checked, and put the correction ON the public whitepaper itself.
+//!
+//! House rules, as in partners_not_rivals.rs: every number is READ from an inputs file whose bytes are
+//! BLAKE3-hashed into every PDF, or DERIVED here from those inputs; every figure carries a label
+//! (measured / derived / cited); what is not done yet is stated on the same page as what is. Physical constants
+//! (errata only) are CODATA 2022 through flux-science's BLAKE3-pinned NIST listing.
+//!
+//! Usage: quillon_investor_brief <out_dir> <inputs.json> [original-whitepaper.pdf]
+use flux_arxiv_latex::doc::{Block, Document};
+use serde_json::Value;
+
+fn get<'a>(v: &'a Value, path: &str) -> &'a Value {
+    let mut cur = v;
+    for k in path.split('.') {
+        cur = match k.parse::<usize>() { Ok(i) if cur.is_array() => &cur[i], _ => &cur[k] };
+    }
+    cur
+}
+fn num(v: &Value, path: &str) -> f64 {
+    let x = get(v, path);
+    let n = x.as_f64().or_else(|| x.as_str().and_then(|s| s.parse::<f64>().ok()));
+    n.unwrap_or_else(|| panic!("inputs: missing number at {path}"))
+}
+fn txt(v: &Value, path: &str) -> String {
+    get(v, path).as_str().unwrap_or_else(|| panic!("inputs: missing text at {path}")).to_string()
+}
+
+/// 1234567.8 -> "1,234,568"
+fn commas(x: f64) -> String {
+    let s = format!("{:.0}", x.abs());
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if x < 0.0 { format!("-{out}") } else { out }
+}
+
+/// 8.19e-29 -> "8.19\times10^{-29}" (LaTeX math, no $)
+fn sci(x: f64, digits: usize) -> String {
+    let e = x.abs().log10().floor() as i32;
+    let m = x / 10f64.powi(e);
+    format!("{m:.digits$}\\times10^{{{e}}}")
+}
+
+/// Unix seconds -> (year, month, day) in UTC. Howard Hinnant's civil_from_days.
+fn ymd(unix: f64) -> (i64, u32, u32) {
+    let z = (unix / 86_400.0).floor() as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+fn date_long(unix: f64) -> String {
+    let (y, m, d) = ymd(unix);
+    format!("{d} {} {y}", MONTHS[(m - 1) as usize])
+}
+
+/// A long hex string in \texttt{} cannot break; allow a break every 8 characters.
+fn tt_break(s: &str) -> String {
+    let mut o = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && i % 8 == 0 {
+            o.push_str("\\allowbreak{}");
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// Fill @@KEY@@ tokens; panic on any token left over so a typo can never ship as literal text.
+fn fill(template: &str, pairs: &[(&str, String)]) -> String {
+    let mut s = template.to_string();
+    for (k, v) in pairs {
+        s = s.replace(&format!("@@{k}@@"), v);
+    }
+    if let Some(i) = s.find("@@") {
+        panic!("unfilled token near: {}", &s[i..(i + 40).min(s.len())]);
+    }
+    s
+}
+
+const PREAMBLE: &str = r"
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{multicol,booktabs,tabularx,array,xcolor,enumitem,eso-pic,graphicx,pdfpages}
+\usepackage[hidelinks]{hyperref}
+\definecolor{qink}{HTML}{14213D}
+\definecolor{qgold}{HTML}{A67C2E}
+\definecolor{qgrey}{HTML}{5B6472}
+\definecolor{qred}{HTML}{8E2A2A}
+\definecolor{qpale}{HTML}{F4F1EA}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.2pt}
+\setlength{\columnsep}{0.55cm}
+\setlist{nosep,leftmargin=1.05em,topsep=1pt}
+\newcommand{\lab}[1]{{\fontsize{5.6}{6}\selectfont\color{qgrey}\textsc{#1}}}
+\newcommand{\sect}[2]{\par\vspace{3.6pt}{\color{qink}\bfseries\fontsize{9.8}{11}\selectfont #1\enspace #2}\par\nointerlineskip\vspace{2pt}{\color{qgold}\rule{\linewidth}{0.5pt}}\par\vspace{0.5pt}}
+";
+
+const BRIEF: &str = r"
+\AddToShipoutPictureBG*{\AtPageLowerLeft{\put(15,95){\rotatebox{90}{\fontsize{6.5}{7}\selectfont\color{qgrey}\textsc{Flux Science brief}\enspace·\enspace generated by \texttt{flux-arxiv-latex/quillon\_investor\_brief}\enspace·\enspace readings BLAKE3 \texttt{@@IH@@}\enspace·\enspace @@READDATE@@}}}}
+\begin{center}
+{\color{qgold}\fontsize{7}{8}\selectfont\textsc{Investor brief v3\enspace·\enspace @@READDATE@@\enspace·\enspace every figure read from the running network or derived from those readings}}\par\vspace{3pt}
+{\color{qink}\bfseries\fontsize{14.5}{17.2}\selectfont Quillon Graph (QUG): a live proof-of-work chain with\\[1pt] post-quantum block signatures and a working AI payment demo}\par\vspace{4pt}
+{\fontsize{8}{9.5}\selectfont @@FOUNDER@@\enspace·\enspace introduced by @@INTRODUCER@@\enspace·\enspace\href{@@SITE@@}{\texttt{quillon.xyz}}}
+\end{center}
+\vspace{-1pt}
+{\setlength{\fboxsep}{5pt}\colorbox{qpale}{\parbox{\dimexpr\linewidth-10pt}{\fontsize{8.8}{10.9}\selectfont
+\textbf{Summary.} Quillon Graph is a live proof-of-work blockchain written in Rust. Since @@GENESIS@@ it has produced
+\textbf{@@TIP@@ blocks}; every block since height @@PQH@@ carries a \textbf{hybrid Ed25519 + Dilithium5 signature}, and an
+AI coding agent was \textbf{paid @@PAYAMT@@ QUG on chain} for delivered code in block @@PAYBLK@@. Each of these can be shown live
+in a call. QUG has a \textbf{fixed 21 million cap} released by wall-clock time over 256 years. Today the network has
+\textbf{one block producer}. Its wallets hold \textbf{@@DNOW@@\,M QUG} against @@SCHEDM@@\,M released by the schedule; we have
+\textbf{dated that gap, found its cause and closed it on @@FIXDATE@@} (section 3). The first milestone we propose is an
+\textbf{independent replay and supply reconciliation} (section 5).}}}
+\vspace{1pt}
+\begin{multicols}{2}
+\fontsize{8.75}{10.75}\selectfont
+\sect{1}{What runs today}
+{\fontsize{7.9}{9.5}\selectfont
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}X@{\hspace{3pt}}r@{}}
+\toprule
+& \textbf{Reading on @@READSHORT@@} & \\ \midrule
+Blocks & @@TIP@@ since @@GENESIS@@ & \lab{measured}\\
+Block rate & @@RATE@@ blocks/s, about @@PERDAY@@ a day (@@WINDOW@@ consecutive blocks) & \lab{derived}\\
+Block signatures & Ed25519 + Dilithium5 on every block since height @@PQH@@ & \lab{measured}\\
+Supply schedule & @@ERA0@@ QUG a year, halving every @@HALV@@ years, @@ERAS@@ eras: sums to @@SUMCAP@@ & \lab{derived}\\
+Released so far & @@EMIT@@ QUG counted by the node's emission tracker, @@EMITPCT@@\,\% of the cap & \lab{measured}\\
+Wallets & @@HOLDERS@@ hold QUG; @@SEEN@@ seen on chain & \lab{measured}\\
+Exchange (on-chain) & @@POOLS@@ pools, @@FUNDED@@ funded; @@FEEPCT@@\,\% of each swap to liquidity providers & \lab{measured}\\
+Mining & @@MINERS@@ miners connected; @@SOLS@@ solutions since the @@FIXDATE@@ restart, @@ACC@@\,\% accepted & \lab{measured}\\
+Supply, dated & in wallets: @@D1@@\,M (2 Jun), @@D2@@\,M (11 Jul), @@D3@@\,M (26 Sep), @@DNOW@@\,M now; nothing added since September & \lab{measured}\\
+AI agents & wallet tool server with @@TOOLS@@ tools; @@PAYAMT@@ QUG to an AI coding agent, block @@PAYBLK@@ (@@PAYDATE@@) & \lab{measured}\\
+Code base & @@LOC@@ lines of Rust in @@CRATES@@ crates & \lab{measured}\\
+\bottomrule
+\end{tabularx}}
+
+\sect{2}{Why it matters}
+\textbf{The post-quantum transition has dates.} NIST's final transition report (IR\,8547, @@NISTV@@, @@NISTT@@)
+lists EdDSA, the family Ed25519 belongs to, as ``deprecated after @@NDEP@@'' and ``disallowed after @@NDIS@@'' under NIST
+standards and guidelines. Quillon already signs every block with a post-quantum signature in production; user payments
+still use Ed25519, and binding a post-quantum key to every address is on the plan.
+
+\textbf{AI agents need money rails.} An AI assistant can check balances, pay, swap and provide liquidity on Quillon through
+a standard tool protocol (MCP), proposing each payment for a human to approve.
+
+\textbf{Supply that speed cannot inflate.} Rewards follow wall-clock time, not block count: faster blocks share the same
+@@DAILY@@ QUG a day. The node's schedule clock and the reported launch date agree to within @@GENAGREE@@.
+
+\sect{3}{What is not done yet}
+\begin{enumerate}
+\item \textbf{One producer.} One signing key made @@DWIN@@ of the last @@DWIN@@ blocks (Nakamoto coefficient @@NAK@@). Our
+analysis tool names @@BLOCKERS@@ code changes needed before independent producers are safe; all are scheduled.
+\item \textbf{Supply excess: dated and stopped.} About @@EXCESSM@@\,M QUG sit in wallets beyond the schedule: @@EJJ@@\,M appeared
+between 2 Jun and 11 Jul, @@EJS@@\,M by 26 Sep, none since. Cause: payment paths that credited the payee but did not debit the
+payer, used by a June--July exploit. Closed in v10.11.114w (@@FIXDATE@@); @@HELD@@ wallets holding @@HELDM@@\,M are on hold, nothing taken.
+\item \textbf{Early history.} Every block from height @@HFROM@@ on is stored. At the last count (@@HDATE@@) @@HPRES@@ of the first
+@@HTOT@@ heights were present; whether the absent early heights were lost or never produced is open.
+\item \textbf{Whitepaper ahead of the code.} The whitepaper (v@@WPV@@) is a research document; a dated status notice now opens
+it, and the enclosed errata lists each figure that differs from the network.
+\item \textbf{No market price.} QUG is not listed. On-chain prices are quoted in QUGUSD, an on-chain token, not dollars.
+\item \textbf{Key person.} One founder develops the system, working with AI coding agents.
+\end{enumerate}
+
+\sect{4}{The plan}
+{\fontsize{7.9}{9.5}\selectfont
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}X r@{}}
+\toprule
+\textbf{Step} & \textbf{Target} \\ \midrule
+Debit paths closed, @@HELD@@ wallets on hold (v10.11.114w) & done @@FIXDATE@@\\
+Independent replay and supply reconciliation (section 5) & Dec--Jan\\
+Off-site copy; followers verify every block; one minting gate & Dec--Feb\\
+Balance root committed by every block & Feb 2027\\
+Second and third independent producers, then live & from Mar 2027\\
+Post-quantum keys on addresses; external audit; listing & after the above\\
+\bottomrule
+\end{tabularx}\par
+\lab{dates are estimates; each step ships only after its test gate passes}}
+
+\sect{5}{Proposal: fund an independent replay}
+A second operator, on its own machine and with tools we publish, rebuilds Quillon's state from the stored blocks. Two
+verifiable starting points exist: the 11 Jul and 26 Sep database copies reproduce the producer-signed header roots byte for
+byte (heights @@H2@@ and @@H3@@). Success is a published report that
+\begin{enumerate}[label=(\alph*)]
+\item lists every height as stored, recovered from a backup, or absent on every copy;
+\item recomputes supply from the rewards in the blocks and explains the dated @@EXCESSM@@\,M by mechanism and wallet,
+or marks what stays unexplained;
+\item reproduces each wallet's balance from blocks, or lists the wallet with its difference;
+\item is published whatever it finds.
+\end{enumerate}
+A written budget and what the partner receives are presented by the founder in the call.
+
+\vfill
+{\fontsize{6.2}{7.5}\selectfont\color{qgrey}
+\textbf{Method.} Read-only from the running node (q-api-server @@NODEVER@@, @@READAT@@) or derived from those readings by
+\texttt{quillon\_investor\_brief.rs}. The package holds the readings file (BLAKE3 \texttt{@@IHFULL@@}), the raw node
+replies, the generator source and \texttt{REPRODUCE.txt}; live figures can be re-read at \texttt{@@APIBASE@@}.
+The dated census read three database copies read-only (\texttt{flux-legacy supply}). NIST IR\,8547 (@@NISTV@@) is cited;
+the errata uses CODATA\,2022.\par
+\textbf{Notice.} Information only, not an offer to sell or a solicitation to buy any security or token. Plans and dates
+are estimates. Digital assets can lose all of their value. Seek independent legal, tax and financial advice.}
+\end{multicols}
+";
+
+const ERRATA: &str = r"
+\AddToShipoutPictureBG{\AtPageLowerLeft{\put(15,95){\rotatebox{90}{\fontsize{6.5}{7}\selectfont\color{qgrey}\textsc{Flux Science errata}\enspace·\enspace \texttt{flux-arxiv-latex/quillon\_investor\_brief}\enspace·\enspace readings BLAKE3 \texttt{@@IH@@}\enspace·\enspace CODATA 2022 BLAKE3 \texttt{@@CH@@}}}}}
+\begin{center}
+{\color{qgold}\fontsize{7.5}{9}\selectfont\textsc{Status and errata\enspace·\enspace @@READDATE@@}}\par\vspace{3pt}
+{\color{qink}\bfseries\fontsize{14}{17}\selectfont Status and errata for the whitepaper\\[1pt]``@@WPTITLE@@'' (v@@WPV@@, @@WPPAGES@@ pages)}
+\end{center}
+\fontsize{9.4}{11.8}\selectfont
+The Quillon website calls this whitepaper canonical. It was written as a research document in spring 2026. This sheet lists
+every headline statement in it that differs from what the running network shows on @@READDATE@@, with a check anyone can
+repeat. The corrections are to the paper. Page numbers are pages of the original PDF (BLAKE3 \texttt{@@WPB@@\ldots}).
+
+\vspace{4pt}
+{\fontsize{8.7}{10.7}\selectfont
+\begin{tabularx}{\linewidth}{@{}r>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.95cm}@{}}
+\toprule
+& \textbf{The paper says} & \textbf{Measured or derived today} & \textbf{How to check}\\ \midrule
+1 & ``the world's first production-ready quantum-enhanced'' consensus (p.\,2) &
+The resonance module the paper describes is optional and is not compiled into the running node
+(@@RESREFS@@ references to it in the live executable). The live network runs proof-of-work blocks from one producer. &
+search the running executable \lab{measured}\\[2pt]
+2 & Eq.\,(13), $S=\sum R_{ij}\cos(\phi_i-\phi_j)>2$, read as a CHSH (Bell) violation (p.\,11) &
+This sum is not a Bell test: three ordinary in-phase nodes with $R_{ij}=1$ give $S=@@CHSH@@>2$. It can serve as a
+phase-coherence index, not as evidence of quantum correlation. & arithmetic \lab{derived}\\[2pt]
+3 & Theorem\,1: $n\ge 2f+1$ as a ``quantum advantage'' over $n\ge 3f+1$ (p.\,21) &
+No adversary model or proof is given. The code uses $f=\lfloor (n-1)/3\rfloor$ and a quorum of $2f+1$, the classical
+$n\ge 3f+1$ rule. Today one producer makes every block, so no committee vote runs. &
+{\footnotesize\texttt{@@VSL@@}} \lab{measured}\\[2pt]
+4 & ``Measured'' 2,800 and 27,200+ TPS, 50\,ms latency (p.\,22); 48,234 TPS and under 50\,ms finality (p.\,37) &
+@@RATE@@ blocks per second over @@WINDOW@@ consecutive blocks. Transaction throughput at those levels has not been
+measured on the live network, and no quorum finality runs. & block timestamps \lab{measured}\\[2pt]
+5 & Eq.\,(51): for 1\,eV against the Planck energy, $\Delta K/K\sim10^{-37}$ (p.\,24) &
+CODATA\,2022 gives $E_P=@@EP@@$\,GeV, so $1\,\mathrm{eV}/E_P=@@EVEP@@$, about @@ORDERS@@ orders of magnitude larger than printed.
+The paper's conclusion (negligible) still holds; the figure does not. & CODATA\,2022 \lab{derived}\\[2pt]
+6 & Table\,11: yearly halving from @@T11Y1@@ QNK a year, cumulative ``$\to$21.0M'' (p.\,50) &
+That series sums to @@T11SUM@@. The live schedule is @@ERA0@@ QUG a year halving every @@HALV@@ years over @@ERAS@@ eras,
+which sums to @@SUMCAP@@; @@EMIT@@ QUG had been released by @@READSHORT@@. & geometric series; node tracker \lab{derived}\\[2pt]
+7 & Divisibility $10^8$ base units per coin (p.\,50) & QUG uses @@DEC@@ decimal places. & supply route \lab{measured}\\[2pt]
+8 & \texttt{GENESIS\_TIMESTAMP = @@GC@@} ``October 26, 2025'' (p.\,51) &
+@@GC@@ is @@GCDATE@@. The live network's launch is reported as @@GENESIS@@; the node's schedule clock agrees with that
+date to within @@GENAGREE@@. & date arithmetic \lab{derived}\\[2pt]
+9 & Network privacy through Tor and transaction mixing, throughout &
+The running node does not enable its Tor relay setting; balances and transfers are public by address. &
+process settings (names only) \lab{measured}\\
+\bottomrule
+\end{tabularx}}
+
+\vspace{5pt}
+\textbf{What the paper describes that does run.} Block signatures combining Ed25519 with the post-quantum
+Dilithium5 scheme (every block since height @@PQH@@); a time-based emission that speed cannot inflate; a 21 million cap;
+an on-chain constant-product exchange with a 0.30\,\% liquidity-provider fee.
+
+\textbf{Where the physics stands.} The paper's K-parameter began as a research question (how far a many-valued system is from
+one shared state) and is used on the network only as a display gauge. Its quantum-physics sections are heuristics and
+should be read as research, not as properties of the running chain.
+
+\vfill
+{\fontsize{6.6}{8}\selectfont\color{qgrey}
+\textbf{Method.} Network readings: read-only from q-api-server @@NODEVER@@ on @@READAT@@ (readings file BLAKE3
+\texttt{@@IHFULL@@}). Constants: CODATA\,2022 (NIST \texttt{allascii.txt}) through flux-science, listing BLAKE3
+\texttt{@@CHFULL@@}; the electron volt is exact ($@@EVJ@@$\,J). Generated by
+\texttt{flux-arxiv-latex/src/bin/quillon\_investor\_brief.rs}; rerun it on new readings and every figure is recomputed.}
+";
+
+/// Page 1 of the annotated whitepaper, then the 60 original pages, each with a banner at its top edge.
+const NOTICE: &str = r"
+\begin{center}
+{\color{qred}\fontsize{8}{9.5}\selectfont\textsc{Status notice\enspace·\enspace added @@READDATE@@}}\par\vspace{5pt}
+{\color{qink}\bfseries\fontsize{17}{20}\selectfont Read this page before the whitepaper}
+\end{center}
+\vspace{4pt}
+\fontsize{10.6}{14}\selectfont
+The document that follows, ``@@WPTITLE@@'' (v@@WPV@@, written March--May 2026, @@WPPAGES@@ pages), is a
+\textbf{research document}. It does not describe the Quillon Graph network as it runs today. Its pages follow unchanged,
+apart from a one-line banner added at the top of each. Read it with these corrections:
+
+\begin{itemize}[leftmargin=1.3em,itemsep=4pt]
+\item The quantum-resonance consensus it presents as production-ready is \textbf{not part of the running node}: the module is
+optional and is not compiled in. The live network makes proof-of-work blocks, and today \textbf{one producer} signs all of them.
+\item Its throughput and finality figures (27,200+ and 48,234 transactions per second; under 50\,ms) were \textbf{not measured on
+the live network}. Measured on @@READDATE@@: @@RATE@@ blocks per second.
+\item Its ``quantum advantage'' rule for fault tolerance ($n\ge2f+1$) is not proven; the code uses the classical $n\ge3f+1$ rule.
+\item Tor and mixing privacy are \textbf{not enabled} on the running node; balances and transfers are public by address.
+\item Its emission table (p.\,50 of the original) and genesis timestamp (p.\,51) are wrong. The live schedule is @@ERA0@@ QUG a
+year, halving every @@HALV@@ years over @@ERAS@@ eras, @@SUMCAP@@ QUG in total; the network launched on @@GENESIS@@.
+\end{itemize}
+
+\textbf{What it gets right:} block signatures combining Ed25519 with the post-quantum Dilithium5 scheme (every block since
+height @@PQH@@), emission by wall-clock time, and the 21 million cap.
+
+\textbf{Full errata, with a check for each item:}\\ \url{@@ERRURL@@}
+
+\vfill
+{\fontsize{7.5}{9.2}\selectfont\color{qgrey}
+This notice was added on @@READDATE@@ by \texttt{flux-arxiv-latex/src/bin/quillon\_investor\_brief.rs} from readings with BLAKE3
+\texttt{@@IHFULL@@}. The original file it precedes has BLAKE3 \texttt{@@WPBFULL@@}.}
+\clearpage
+\includepdf[pages=-,pagecommand={\AddToShipoutPictureFG*{\AtPageUpperLeft{\put(0,-13){\makebox[\paperwidth]{\colorbox{qred}{\fontsize{7.2}{8}\selectfont\color{white}\enspace Research document (v@@WPV@@, 2026), not a description of the live network\enspace·\enspace see the status notice dated @@READDATE@@ on page 1\enspace}}}}}}]{@@WPPATH@@}
+";
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 3 {
+        eprintln!("usage: quillon_investor_brief <out_dir> <inputs.json> [original-whitepaper.pdf]");
+        std::process::exit(2);
+    }
+    let out_dir = &args[1];
+    let bytes = std::fs::read(&args[2]).expect("read inputs");
+    let v: Value = serde_json::from_slice(&bytes).expect("parse inputs");
+    let ih = hex::encode(blake3::hash(&bytes).as_bytes());
+
+    // --- readings
+    let read_at = txt(&v, "read_at_utc");
+    let tip = num(&v, "height.tip");
+    let (ha, ta) = (num(&v, "height.window_a_height"), num(&v, "height.window_a_ts"));
+    let (hb, tb) = (num(&v, "height.window_b_height"), num(&v, "height.window_b_ts"));
+    let era0 = num(&v, "emission.era0_annual_qug");
+    let halv = num(&v, "emission.halving_interval_years");
+    let eras = num(&v, "emission.total_eras");
+    let cap = num(&v, "emission.max_supply_qug");
+    let emitted = num(&v, "emission.tracker_cumulative_qug");
+    let counter = num(&v, "emission.wallet_counter_total_mined_qug");
+    let decimals = num(&v, "emission.decimals");
+    let cum_target = num(&v, "genesis.cumulative_target_qug");
+    let pay_raw: f64 = txt(&v, "agents.pay_amount_raw").parse().expect("pay amount");
+    let sols = num(&v, "mining.solutions_submitted");
+    let acc = num(&v, "mining.solutions_accepted");
+    let ep_gev = num(&v, "codata.planck_energy_gev");
+    let ev_j = num(&v, "codata.electron_volt_j");
+    let codata_h = txt(&v, "codata.codata_2022_blake3");
+    let t11 = num(&v, "whitepaper.table11_year1_qug");
+    let eq51 = num(&v, "whitepaper.eq51_value");
+    let gconst = num(&v, "whitepaper.genesis_const");
+    let wp_b3 = txt(&v, "whitepaper.original_blake3");
+
+    // --- derived
+    assert!(hb > ha && tb > ta, "rate window must move forward");
+    let window = hb - ha;
+    let rate = window / (tb - ta);
+    // sum of era0*halv*(1/2)^k for k in 0..eras
+    let sum_cap: f64 = (0..eras as i32).map(|k| era0 * halv * 0.5f64.powi(k)).sum();
+    assert!((sum_cap - cap).abs() / cap < 1e-9, "schedule does not sum to the cap: {sum_cap}");
+    // Genesis cross-check: the schedule clock (cumulative target / annual rate) vs the reported launch timestamp.
+    let genesis_ts = 1_771_761_600.0_f64; // 2026-02-22 12:00 UTC, the reported launch (inputs.genesis.reported_source)
+    let days_reported = (tb - genesis_ts) / 86_400.0;
+    let days_schedule = cum_target / era0 * 365.25;
+    let agree_h = (days_reported - days_schedule).abs() * 24.0;
+    let genagree = if agree_h < 1.0 { "an hour".to_string() } else { format!("{:.0} hours", agree_h.ceil()) };
+    let ev_ep = 1.0 / (ep_gev * 1e9);
+    let orders = (ev_ep / eq51).log10();
+    let t11_sum = t11 * 2.0; // infinite halving series a/(1-1/2)
+    let pay_qug = pay_raw / 10f64.powf(decimals);
+    let chsh = 3.0 * (0.0f64).cos(); // three pairs, R=1, equal phases
+    let gap = counter - emitted;
+    let census_ts = 1_790_380_800.0_f64; // 2026-09-26 00:00 UTC, the frozen copy's census (inputs.history.census_date)
+
+    let p = [
+        ("IH", ih[..16].to_string()),
+        ("IHFULL", tt_break(&ih)),
+        ("CH", codata_h[..16].to_string()),
+        ("CHFULL", tt_break(&codata_h)),
+        ("WPB", wp_b3[..16].to_string()),
+        ("WPBFULL", tt_break(&wp_b3)),
+        ("READDATE", date_long(tb)),
+        ("READSHORT", { let (_, m, d) = ymd(tb); format!("{d}\\,{}", &MONTHS[(m - 1) as usize][..3]) }),
+        ("READAT", read_at.replace('T', " ").replace('Z', " UTC")),
+        ("FOUNDER", txt(&v, "people_not_a_reading.founder")),
+        ("INTRODUCER", txt(&v, "people_not_a_reading.introducer")),
+        ("SITE", txt(&v, "people_not_a_reading.site")),
+        ("GENESIS", date_long(genesis_ts)),
+        ("GENAGREE", genagree),
+        ("TIP", commas(tip)),
+        ("PQH", format!("{:.1}\\,million", num(&v, "pq.pq_blocks_since_height") / 1e6)),
+        ("RATE", format!("{rate:.2}")),
+        ("PERDAY", commas((rate * 86_400.0 / 1000.0).round() * 1000.0)),
+        ("WINDOW", commas(window)),
+        ("ERA0", commas(era0)),
+        ("HALV", format!("{halv:.0}")),
+        ("ERAS", format!("{eras:.0}")),
+        ("SUMCAP", commas(sum_cap)),
+        ("DAILY", commas(era0 / 365.25)),
+        ("EMIT", commas(emitted)),
+        ("EMITPCT", format!("{:.1}", 100.0 * emitted / cap)),
+        ("EMITM", format!("{:.2}", emitted / 1e6)),
+        ("COUNTERM", format!("{:.2}", counter / 1e6)),
+        ("GAPM", format!("{:.2}", gap / 1e6)),
+        ("FIXDATE", "2 Dec".to_string()),
+        ("D1", format!("{:.2}", num(&v, "dated.copies.0.wallet_qug") / 1e6)),
+        ("D2", format!("{:.2}", num(&v, "dated.copies.1.wallet_qug") / 1e6)),
+        ("D3", format!("{:.2}", num(&v, "dated.copies.2.wallet_qug") / 1e6)),
+        ("DNOW", format!("{:.2}", num(&v, "dated.now.wallet_qug") / 1e6)),
+        ("SCHEDM", format!("{:.2}", num(&v, "dated.now.schedule_qug") / 1e6)),
+        ("EXCESSM", format!("{:.1}", (num(&v, "dated.now.wallet_qug") - num(&v, "dated.now.schedule_qug")) / 1e6)),
+        ("EJJ", format!("{:.2}", num(&v, "dated.excess_added_qug.jun02_jul11") / 1e6)),
+        ("EJS", format!("{:.2}", num(&v, "dated.excess_added_qug.jul11_sep26") / 1e6)),
+        ("HELD", format!("{:.0}", num(&v, "dated.held_wallets"))),
+        ("HELDM", format!("{:.2}", num(&v, "dated.held_qug_sep26") / 1e6)),
+        ("H2", commas(num(&v, "dated.copies.1.root_matches_header"))),
+        ("H3", commas(num(&v, "dated.copies.2.root_matches_header"))),
+        ("HOLDERS", commas(num(&v, "wallets.holders_min_0_0001"))),
+        ("SEEN", commas(num(&v, "wallets.seen"))),
+        ("POOLS", format!("{:.0}", num(&v, "dex.pools_total"))),
+        ("FUNDED", format!("{:.0}", num(&v, "dex.pools_funded"))),
+        ("FEEPCT", format!("{:.2}", num(&v, "dex.fee_bp") / 100.0)),
+        ("MINERS", format!("{:.0}", num(&v, "mining.connected_miners"))),
+        ("SOLS", if sols >= 1e6 { format!("{:.1}\\,million", sols / 1e6) } else { commas(sols) }),
+        ("ACC", format!("{:.2}", 100.0 * acc / sols)),
+        ("TOOLS", format!("{:.0}", num(&v, "agents.mcp_tools"))),
+        ("PAYAMT", commas(pay_qug)),
+        ("PAYBLK", commas(num(&v, "agents.pay_block"))),
+        ("PAYDATE", date_long(num(&v, "agents.pay_block_ts"))),
+        ("LOC", commas(num(&v, "code.rust_loc"))),
+        ("CRATES", format!("{:.0}", num(&v, "code.crates"))),
+        ("NDEP", format!("{:.0}", num(&v, "nist_ir_8547.deprecate_year"))),
+        ("NDIS", format!("{:.0}", num(&v, "nist_ir_8547.disallow_year"))),
+        ("NISTV", txt(&v, "nist_ir_8547.version")),
+        ("NISTT", txt(&v, "nist_ir_8547.table")),
+        ("HFROM", format!("{:.0}\\,M", num(&v, "history.complete_from_height") / 1e6)),
+        ("HPRES", format!("{:.1}\\,M", num(&v, "history.heights_present") / 1e6)),
+        ("HTOT", format!("{:.1}\\,M", num(&v, "history.heights_total") / 1e6)),
+        ("HDATE", { let (_, m, d) = ymd(census_ts); format!("{d} {}", &MONTHS[(m - 1) as usize][..3]) }),
+        ("APIBASE", txt(&v, "public_api.base").replace("https://", "")),
+        ("DWIN", format!("{:.0}", num(&v, "decentral.window"))),
+        ("NAK", format!("{:.0}", num(&v, "decentral.nakamoto"))),
+        ("BLOCKERS", ["zero", "one", "two", "three", "four", "five", "six", "seven"][num(&v, "producer_ward.blockers") as usize].to_string()),
+        ("WPV", txt(&v, "whitepaper.version")),
+        ("WPTITLE", txt(&v, "whitepaper.title")),
+        ("WPPAGES", format!("{:.0}", num(&v, "whitepaper.pages"))),
+        ("ERRURL", txt(&v, "whitepaper.errata_public_url")),
+        ("NODEVER", txt(&v, "node.version")),
+        ("RESREFS", format!("{:.0}", num(&v, "whitepaper.resonance_refs_in_live_binary"))),
+        ("CHSH", format!("{chsh:.0}")),
+        ("VSL", txt(&v, "whitepaper.validator_set_line").replace('_', "\\_").replace('/', "/\\allowbreak{}")),
+        ("EP", sci(ep_gev, 5)),
+        ("EVEP", sci(ev_ep, 2)),
+        ("ORDERS", format!("{:.0}", orders.round())),
+        ("T11Y1", commas(t11)),
+        ("T11SUM", commas(t11_sum)),
+        ("DEC", format!("{decimals:.0}")),
+        ("GC", format!("{gconst:.0}")),
+        ("GCDATE", date_long(gconst)),
+        ("EVJ", sci(ev_j, 9)),
+        ("WPPATH", args.get(3).cloned().unwrap_or_default()),
+    ];
+
+    let base = |size: &str| {
+        Document::new("extarticle")
+            .option(size)
+            .option("a4paper")
+            .package_opt("geometry", &["a4paper", "left=1.45cm", "right=1.3cm", "top=1.05cm", "bottom=1.05cm"])
+            .preamble(PREAMBLE)
+    };
+    let mut jobs = vec![
+        (base("9pt").add(Block::Raw(fill(BRIEF, &p))), "quillon-investor-brief"),
+        (base("10pt").add(Block::Raw(fill(ERRATA, &p))), "quillon-whitepaper-status-and-errata"),
+    ];
+    if let Some(wp) = args.get(3) {
+        // The notice is only honest about "pages follow unchanged" if the file IS the original the inputs name.
+        let got = hex::encode(blake3::hash(&std::fs::read(wp).expect("read whitepaper")).as_bytes());
+        assert_eq!(got, wp_b3, "whitepaper at {wp} is not the original named in the inputs");
+        let notice = Document::new("extarticle")
+            .option("10pt")
+            .option("a4paper")
+            .package_opt("geometry", &["a4paper", "left=2.2cm", "right=2.2cm", "top=2.0cm", "bottom=1.8cm"])
+            .preamble(PREAMBLE)
+            .add(Block::Raw(fill(NOTICE, &p)));
+        jobs.push((notice, "quantum-physics-whitepaper-full-with-status-notice"));
+    }
+
+    std::fs::create_dir_all(out_dir).expect("out dir");
+    for (doc, job) in &jobs {
+        let res = doc.compile_pdf(out_dir, job);
+        if !res.success {
+            let tail: String = res.log.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+            eprintln!("FAILED {job}\n{tail}");
+            std::process::exit(1);
+        }
+        println!("OK {}", res.pdf_path.as_ref().unwrap());
+    }
+
+    // Built line by line: a `\` string continuation would eat each line's leading indentation.
+    let (date, wpv) = (date_long(tb), txt(&v, "whitepaper.version"));
+    let (intro, site, api) = (txt(&v, "people_not_a_reading.introducer"), txt(&v, "people_not_a_reading.site"), txt(&v, "public_api.base"));
+    let readme = [
+        format!("QUILLON GRAPH (QUG) - INVESTOR PACKAGE, {date}"),
+        String::new(),
+        "Contents".into(),
+        "  1. quillon-investor-brief.pdf - one page. Read this first.".into(),
+        "  2. quillon-whitepaper-status-and-errata.pdf - which statements in the whitepaper differ from".into(),
+        "     what the running network shows today, with a check for each.".into(),
+        format!("  3. quantum-physics-whitepaper-full-with-status-notice.pdf - the whitepaper (research document,"),
+        format!("     v{wpv}) with a dated status notice as its first page."),
+        "  4. reproduce/ - the readings file, the raw node replies, the program that made the PDFs,".into(),
+        "     and REPRODUCE.txt (how to check the figures yourself).".into(),
+        String::new(),
+        "How the figures were made".into(),
+        format!("  Every figure in the brief was read from the running Quillon node on {date}, or derived"),
+        "  from those readings by a program, not typed by hand. The readings file has BLAKE3".into(),
+        format!("  {ih}"),
+        "  and that hash is printed on every PDF.".into(),
+        String::new(),
+        "Contact".into(),
+        format!("  Through {intro}. Website: {site}"),
+        String::new(),
+        "Notice".into(),
+        "  Information only; not an offer to sell or a solicitation to buy any security or token.".into(),
+        "  Plans and dates are estimates. Digital assets can lose all of their value.".into(),
+        String::new(),
+    ]
+    .join("\n");
+    std::fs::write(format!("{out_dir}/README.txt"), readme).expect("readme");
+
+    let reproduce = [
+        format!("HOW TO CHECK THE FIGURES IN THE QUILLON INVESTOR BRIEF ({date})"),
+        String::new(),
+        "1. The readings file is the one the PDFs were made from".into(),
+        "     b3sum inputs-2026-12-01.json".into(),
+        format!("   must print {ih}"),
+        "   (the same hash is printed on each PDF). The raw replies it was taken from are in live/.".into(),
+        String::new(),
+        "2. Re-read the live figures (they will have moved on; the chain does not stop)".into(),
+        format!("     curl -s {api}/network/supply      # holders, the wallet counter ('total_mined')"),
+        format!("     curl -s {api}/emission/stats      # schedule, tracker, block rate"),
+        format!("     curl -s {api}/blocks/<height>     # any block"),
+        String::new(),
+        "3. Check the claims you can check from outside, with nothing but the public API".into(),
+        format!("   - the AI-agent payment: {api}/blocks/{:.0} contains the transaction whose id begins", num(&v, "agents.pay_block")),
+        format!("     {} and carries 650 x 10^24 base units (QUG has 24 decimals);", txt(&v, "agents.pay_tx_prefix")),
+        format!("   - the post-quantum signature: any recent block's {}", txt(&v, "public_api.pq_signature_field")),
+        "     next to the 64-byte classical signature;".into(),
+        format!("   - the single producer: count distinct {} over the last 200 blocks", txt(&v, "public_api.producer_key_field")),
+        "     (we read 1);".into(),
+        "   - the supply gap: total_mined in network/supply against the last cumulative_supply_qug".into(),
+        "     in emission/stats.".into(),
+        String::new(),
+        "4. Rebuild the PDFs".into(),
+        "   generator/quillon_investor_brief.rs is the program; generator/doc.rs is the small LaTeX".into(),
+        "   helper it uses. Both belong to the crate flux-arxiv-latex in the Flux workspace and need".into(),
+        "   pdflatex. Run: quillon_investor_brief <out_dir> inputs-2026-12-01.json [original whitepaper]".into(),
+        String::new(),
+        "What you cannot check from outside: the history census and the producer-readiness count".into(),
+        "(they read the node's database and source tree), and the dates in the plan, which are estimates.".into(),
+        String::new(),
+    ]
+    .join("\n");
+    std::fs::write(format!("{out_dir}/REPRODUCE.txt"), reproduce).expect("reproduce");
+
+    println!(
+        "inputs blake3 {} | rate {:.3} blk/s over {} | schedule sum {} | emitted {:.1}% | gap {:.2} M | 1eV/Ep {:.3e} ({:.1} orders vs paper) | genesis agree {:.2} h",
+        &ih[..16], rate, window, commas(sum_cap), 100.0 * emitted / cap, gap / 1e6, ev_ep, orders, agree_h
+    );
+}

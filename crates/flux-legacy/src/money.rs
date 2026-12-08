@@ -419,7 +419,7 @@ struct Node {
     guard: bool,
 }
 
-fn rs_files(root: &Path) -> Vec<PathBuf> {
+pub fn rs_files(root: &Path) -> Vec<PathBuf> {
     let base = if root.join("crates").is_dir() { root.join("crates") } else { root.to_path_buf() };
     let mut out = Vec::new();
     let mut stack = vec![base];

@@ -2919,6 +2919,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmov"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
 name = "codespan-reporting"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3027,6 +3033,12 @@ name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
+
+[[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "const-str"
@@ -3485,6 +3497,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -3503,6 +3516,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0369ee1ad671834580515889b80f2ea915f23b8be8d0daa4bbaf2ac5c7590835"
 dependencies = [
  "cipher",
+]
+
+[[package]]
+name = "ctutils"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
+dependencies = [
+ "cmov",
 ]
 
 [[package]]
@@ -3704,8 +3726,18 @@ version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
 dependencies = [
- "const-oid",
+ "const-oid 0.9.6",
  "pem-rfc7468",
+ "zeroize",
+]
+
+[[package]]
+name = "der"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a996a108feb8b427a6e12fcf6af4aa83409b79d72c15337d7741368131ee004"
+dependencies = [
+ "const-oid 0.10.3",
  "zeroize",
 ]
 
@@ -3794,7 +3826,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer 0.10.4",
- "const-oid",
+ "const-oid 0.9.6",
  "crypto-common 0.1.7",
  "subtle",
 ]
@@ -3933,13 +3965,13 @@ version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee27f32b5c5292967d2d4a9d7f1e0b0aed2c15daded5a60300e4abb9d8020bca"
 dependencies = [
- "der",
+ "der 0.7.10",
  "digest 0.10.7",
  "elliptic-curve",
  "rfc6979",
  "serdect",
  "signature",
- "spki",
+ "spki 0.7.3",
 ]
 
 [[package]]
@@ -3948,7 +3980,7 @@ version = "2.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
 dependencies = [
- "pkcs8",
+ "pkcs8 0.10.2",
  "signature",
 ]
 
@@ -4001,7 +4033,7 @@ dependencies = [
  "generic-array",
  "group",
  "pem-rfc7468",
- "pkcs8",
+ "pkcs8 0.10.2",
  "rand_core 0.6.4",
  "sec1",
  "serdect",
@@ -4183,7 +4215,7 @@ dependencies = [
 
 [[package]]
 name = "f1-pitlane"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4363,7 +4395,7 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "flux-0x"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-api",
  "reqwest 0.12.28",
@@ -4373,7 +4405,7 @@ dependencies = [
 
 [[package]]
 name = "flux-advisor"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4382,7 +4414,7 @@ dependencies = [
 
 [[package]]
 name = "flux-aether"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "reed-solomon-erasure",
@@ -4391,7 +4423,7 @@ dependencies = [
 
 [[package]]
 name = "flux-agent-trade"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-0x",
  "flux-trade",
@@ -4401,7 +4433,7 @@ dependencies = [
 
 [[package]]
 name = "flux-agora-stargate"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "fluxc-core",
@@ -4411,7 +4443,7 @@ dependencies = [
 
 [[package]]
 name = "flux-agora-stargate-mcp"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-agora-stargate",
  "serde_json",
@@ -4419,7 +4451,7 @@ dependencies = [
 
 [[package]]
 name = "flux-ai"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-graph",
  "serde",
@@ -4428,7 +4460,7 @@ dependencies = [
 
 [[package]]
 name = "flux-ai-bench"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4440,7 +4472,7 @@ dependencies = [
 
 [[package]]
 name = "flux-akeeba"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4450,7 +4482,7 @@ dependencies = [
 
 [[package]]
 name = "flux-api"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-api-macros",
  "flux-graph",
@@ -4462,7 +4494,7 @@ dependencies = [
 
 [[package]]
 name = "flux-api-macros"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4471,7 +4503,7 @@ dependencies = [
 
 [[package]]
 name = "flux-aqua"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-cortex",
@@ -4487,7 +4519,7 @@ dependencies = [
 
 [[package]]
 name = "flux-architect"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-ai",
  "flux-graph",
@@ -4498,7 +4530,7 @@ dependencies = [
 
 [[package]]
 name = "flux-archive"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "serde",
@@ -4507,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "flux-arxiv-latex"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4522,7 +4554,7 @@ dependencies = [
 
 [[package]]
 name = "flux-backend"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -4535,7 +4567,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bank-api"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-bank-core",
  "serde",
@@ -4544,7 +4576,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bank-bridge"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-bank-api",
  "flux-bank-core",
@@ -4555,7 +4587,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bank-core"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4564,7 +4596,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bank-mcp"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-bank-api",
  "flux-bank-bridge",
@@ -4574,7 +4606,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bank-sdk"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-bank-api",
  "flux-bank-bridge",
@@ -4586,7 +4618,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bbq"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -4595,7 +4627,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bench"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-p2p",
@@ -4612,7 +4644,7 @@ dependencies = [
 
 [[package]]
 name = "flux-biosim"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4620,7 +4652,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bitunix"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-api",
  "hex",
@@ -4633,7 +4665,7 @@ dependencies = [
 
 [[package]]
 name = "flux-bluetooth"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4658,11 +4690,11 @@ dependencies = [
 
 [[package]]
 name = "flux-boilerplate"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-btc"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -4676,7 +4708,7 @@ dependencies = [
 
 [[package]]
 name = "flux-burst"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-chronos",
@@ -4686,7 +4718,7 @@ dependencies = [
 
 [[package]]
 name = "flux-buzz"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4710,7 +4742,7 @@ dependencies = [
 
 [[package]]
 name = "flux-cache"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -4722,14 +4754,14 @@ dependencies = [
 
 [[package]]
 name = "flux-cashewswap"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "flux-chronos"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -4746,7 +4778,7 @@ dependencies = [
 
 [[package]]
 name = "flux-clock"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-p2p",
@@ -4760,7 +4792,7 @@ dependencies = [
 
 [[package]]
 name = "flux-cm"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "hex",
@@ -4772,7 +4804,7 @@ dependencies = [
 
 [[package]]
 name = "flux-cmc"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-api",
  "reqwest 0.12.28",
@@ -4782,7 +4814,7 @@ dependencies = [
 
 [[package]]
 name = "flux-cockpit"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "crossterm",
  "ratatui",
@@ -4793,7 +4825,7 @@ dependencies = [
 
 [[package]]
 name = "flux-coinbase"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "base64 0.21.7",
  "crossterm",
@@ -4811,7 +4843,7 @@ dependencies = [
 
 [[package]]
 name = "flux-consensus"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4829,7 +4861,7 @@ dependencies = [
 
 [[package]]
 name = "flux-context"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-graph",
  "flux-moe",
@@ -4840,7 +4872,7 @@ dependencies = [
 
 [[package]]
 name = "flux-cortex"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-architect",
  "flux-graph",
@@ -4851,7 +4883,7 @@ dependencies = [
 
 [[package]]
 name = "flux-cowsim"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4859,7 +4891,7 @@ dependencies = [
 
 [[package]]
 name = "flux-db"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -4874,7 +4906,7 @@ dependencies = [
 
 [[package]]
 name = "flux-decay"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-dex-trader"
@@ -4890,7 +4922,7 @@ dependencies = [
 
 [[package]]
 name = "flux-dj"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4907,7 +4939,7 @@ dependencies = [
 
 [[package]]
 name = "flux-dns"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -4922,14 +4954,14 @@ dependencies = [
 
 [[package]]
 name = "flux-driver"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-cache",
 ]
 
 [[package]]
 name = "flux-email"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "lettre",
  "serde",
@@ -4939,11 +4971,11 @@ dependencies = [
 
 [[package]]
 name = "flux-extension"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-fcx"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -4952,7 +4984,7 @@ dependencies = [
 
 [[package]]
 name = "flux-fcx-logic"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "rquickjs",
@@ -4960,14 +4992,14 @@ dependencies = [
 
 [[package]]
 name = "flux-fcx-wasm"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-fcx",
 ]
 
 [[package]]
 name = "flux-filecoin"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4997,7 +5029,7 @@ dependencies = [
 
 [[package]]
 name = "flux-fleet"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "serde",
@@ -5006,7 +5038,7 @@ dependencies = [
 
 [[package]]
 name = "flux-frontend"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-cache",
@@ -5020,7 +5052,7 @@ dependencies = [
 
 [[package]]
 name = "flux-game-log"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5035,7 +5067,7 @@ dependencies = [
 
 [[package]]
 name = "flux-glossary"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5043,7 +5075,7 @@ dependencies = [
 
 [[package]]
 name = "flux-gpu"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "num_cpus",
@@ -5052,11 +5084,11 @@ dependencies = [
 
 [[package]]
 name = "flux-gpu-market"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-graph"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-cache",
  "serde",
@@ -5065,7 +5097,7 @@ dependencies = [
 
 [[package]]
 name = "flux-groot"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -5079,14 +5111,14 @@ dependencies = [
 
 [[package]]
 name = "flux-gui"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "flux-history"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-db",
@@ -5098,11 +5130,11 @@ dependencies = [
 
 [[package]]
 name = "flux-hotswap"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-irontunnel"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "chrono",
  "clap",
@@ -5132,7 +5164,7 @@ dependencies = [
 
 [[package]]
 name = "flux-ivc"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "ark-bls12-381",
@@ -5161,7 +5193,7 @@ dependencies = [
 
 [[package]]
 name = "flux-ivc-verifier-wasm"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "bincode 1.3.3",
  "flux-ivc",
@@ -5178,7 +5210,7 @@ dependencies = [
 
 [[package]]
 name = "flux-keel"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-kgauge"
@@ -5189,14 +5221,14 @@ dependencies = [
 
 [[package]]
 name = "flux-kv"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-db",
 ]
 
 [[package]]
 name = "flux-kyberkem"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "rand 0.8.6",
  "serde",
@@ -5205,11 +5237,11 @@ dependencies = [
 
 [[package]]
 name = "flux-lab"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-lattice-guard"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -5232,7 +5264,7 @@ dependencies = [
 
 [[package]]
 name = "flux-legacy"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-context",
@@ -5245,14 +5277,14 @@ dependencies = [
 
 [[package]]
 name = "flux-legacy2"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-graph",
 ]
 
 [[package]]
 name = "flux-legacy3"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-graph",
  "flux-legacy",
@@ -5261,11 +5293,11 @@ dependencies = [
 
 [[package]]
 name = "flux-macros"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-market"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -5274,11 +5306,11 @@ dependencies = [
 
 [[package]]
 name = "flux-md"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-mempool"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -5295,7 +5327,7 @@ dependencies = [
 
 [[package]]
 name = "flux-moe"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "fluxc-analytics",
  "fluxc-core",
@@ -5307,7 +5339,7 @@ dependencies = [
 
 [[package]]
 name = "flux-narwhal-core"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "rayon",
@@ -5317,7 +5349,7 @@ dependencies = [
 
 [[package]]
 name = "flux-nations"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-email",
@@ -5327,7 +5359,7 @@ dependencies = [
 
 [[package]]
 name = "flux-net"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "hex",
@@ -5338,11 +5370,11 @@ dependencies = [
 
 [[package]]
 name = "flux-node-stability"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-oauth2"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "base64 0.21.7",
  "hex",
@@ -5356,7 +5388,7 @@ dependencies = [
 
 [[package]]
 name = "flux-optimize"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-graph",
  "serde",
@@ -5365,7 +5397,7 @@ dependencies = [
 
 [[package]]
 name = "flux-orchestrator"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "serde",
@@ -5373,7 +5405,7 @@ dependencies = [
 
 [[package]]
 name = "flux-p2p"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -5397,7 +5429,7 @@ dependencies = [
 
 [[package]]
 name = "flux-policy"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -5406,7 +5438,7 @@ dependencies = [
 
 [[package]]
 name = "flux-promote-gate"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5414,7 +5446,7 @@ dependencies = [
 
 [[package]]
 name = "flux-quantum-architect"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5422,7 +5454,7 @@ dependencies = [
 
 [[package]]
 name = "flux-qug"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "hex",
@@ -5432,7 +5464,7 @@ dependencies = [
 
 [[package]]
 name = "flux-quic"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -5448,7 +5480,7 @@ dependencies = [
 
 [[package]]
 name = "flux-quorum"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-sqisign",
@@ -5458,7 +5490,7 @@ dependencies = [
 
 [[package]]
 name = "flux-qwalk"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "approx",
  "nalgebra 0.32.6",
@@ -5466,7 +5498,7 @@ dependencies = [
 
 [[package]]
 name = "flux-qwen-batch"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5482,7 +5514,7 @@ dependencies = [
 
 [[package]]
 name = "flux-record"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5493,7 +5525,7 @@ dependencies = [
 
 [[package]]
 name = "flux-recursive-proofs"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "ark-ff 0.4.2",
@@ -5529,7 +5561,7 @@ dependencies = [
 
 [[package]]
 name = "flux-redis"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -5543,7 +5575,7 @@ dependencies = [
 
 [[package]]
 name = "flux-refactor"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "fluxc-analytics",
  "fluxc-core",
@@ -5554,7 +5586,7 @@ dependencies = [
 
 [[package]]
 name = "flux-render"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5562,7 +5594,7 @@ dependencies = [
 
 [[package]]
 name = "flux-report"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "chrono",
  "flux-ai",
@@ -5575,7 +5607,7 @@ dependencies = [
 
 [[package]]
 name = "flux-rev"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-p2p",
@@ -5589,7 +5621,7 @@ dependencies = [
 
 [[package]]
 name = "flux-rocksdb"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -5602,14 +5634,14 @@ dependencies = [
 
 [[package]]
 name = "flux-rsync"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
 ]
 
 [[package]]
 name = "flux-sap-feed"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-ai-bench",
@@ -5621,7 +5653,7 @@ dependencies = [
 
 [[package]]
 name = "flux-science"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "approx",
  "blake3",
@@ -5635,7 +5667,7 @@ dependencies = [
 
 [[package]]
 name = "flux-scoreboard"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -5644,7 +5676,7 @@ dependencies = [
 
 [[package]]
 name = "flux-search"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "parking_lot 0.12.5",
@@ -5656,7 +5688,7 @@ dependencies = [
 
 [[package]]
 name = "flux-search-aggregate"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5664,7 +5696,7 @@ dependencies = [
 
 [[package]]
 name = "flux-self-heal"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-hotswap",
  "flux-p2p",
@@ -5678,7 +5710,7 @@ dependencies = [
 
 [[package]]
 name = "flux-sigil"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "criterion",
@@ -5687,7 +5719,7 @@ dependencies = [
 
 [[package]]
 name = "flux-sigil-dashboard"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -5696,7 +5728,7 @@ dependencies = [
 
 [[package]]
 name = "flux-sigil-releases"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -5733,7 +5765,7 @@ dependencies = [
 
 [[package]]
 name = "flux-sniff"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "serde",
@@ -5742,7 +5774,7 @@ dependencies = [
 
 [[package]]
 name = "flux-soneium"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "alloy",
  "anyhow",
@@ -5761,7 +5793,7 @@ dependencies = [
 
 [[package]]
 name = "flux-sqisign"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -5775,7 +5807,7 @@ dependencies = [
 
 [[package]]
 name = "flux-study"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5783,18 +5815,20 @@ dependencies = [
 
 [[package]]
 name = "flux-swarm-secret"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "chacha20poly1305",
  "ed25519-dalek",
  "flux-p2p",
  "hex",
+ "ml-kem",
  "pqcrypto-mlkem",
  "pqcrypto-traits",
  "rand 0.8.6",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 1.0.69",
  "x25519-dalek",
  "zeroize",
@@ -5802,7 +5836,7 @@ dependencies = [
 
 [[package]]
 name = "flux-swarm-store"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-db",
  "serde",
@@ -5812,7 +5846,7 @@ dependencies = [
 
 [[package]]
 name = "flux-swarm-tools"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5821,7 +5855,7 @@ dependencies = [
 
 [[package]]
 name = "flux-sync"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -5833,7 +5867,7 @@ dependencies = [
 
 [[package]]
 name = "flux-tip-proof-stir"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -5854,7 +5888,7 @@ dependencies = [
 
 [[package]]
 name = "flux-tor"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -5877,7 +5911,7 @@ dependencies = [
 
 [[package]]
 name = "flux-torrent"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-aether",
@@ -5886,7 +5920,7 @@ dependencies = [
 
 [[package]]
 name = "flux-trade"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -5896,7 +5930,7 @@ dependencies = [
 
 [[package]]
 name = "flux-ue-bridge"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5915,11 +5949,11 @@ dependencies = [
 
 [[package]]
 name = "flux-uint"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-visor"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-cortex",
  "flux-p2p",
@@ -5930,7 +5964,7 @@ dependencies = [
 
 [[package]]
 name = "flux-vite-engine"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -5943,7 +5977,7 @@ dependencies = [
 
 [[package]]
 name = "flux-webcam"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-p2p",
@@ -5955,7 +5989,7 @@ dependencies = [
 
 [[package]]
 name = "flux-webhook-mcp"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5988,11 +6022,11 @@ dependencies = [
 
 [[package]]
 name = "flux-whitehole"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "flux-wireguard"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6015,7 +6049,7 @@ dependencies = [
 
 [[package]]
 name = "flux-zk"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-lattice-guard",
@@ -6032,7 +6066,7 @@ dependencies = [
 
 [[package]]
 name = "flux-zk-p2p"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "ark-bn254",
@@ -6056,7 +6090,7 @@ dependencies = [
 
 [[package]]
 name = "flux-zk-snark"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "ark-bls12-381",
@@ -6094,7 +6128,7 @@ dependencies = [
 
 [[package]]
 name = "flux-zk-stark"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -6117,7 +6151,7 @@ dependencies = [
 
 [[package]]
 name = "flux-zk-types"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "serde",
@@ -6126,7 +6160,7 @@ dependencies = [
 
 [[package]]
 name = "flux-zstd"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -6139,7 +6173,7 @@ dependencies = [
 
 [[package]]
 name = "fluxc"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "flux-graph",
  "flux-sigil-releases",
@@ -6159,7 +6193,7 @@ dependencies = [
 
 [[package]]
 name = "fluxc-analytics"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-graph",
@@ -6170,7 +6204,7 @@ dependencies = [
 
 [[package]]
 name = "fluxc-core"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -6216,7 +6250,7 @@ dependencies = [
 
 [[package]]
 name = "fluxc-gemma"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -6225,7 +6259,7 @@ dependencies = [
 
 [[package]]
 name = "fluxc-mcp"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "base64 0.21.7",
  "blake3",
@@ -6285,7 +6319,7 @@ dependencies = [
 
 [[package]]
 name = "fluxc-serve"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flate2",
@@ -6303,7 +6337,7 @@ dependencies = [
 
 [[package]]
 name = "fluxc-util"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6311,7 +6345,7 @@ dependencies = [
 
 [[package]]
 name = "fluxc-webhooks"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-swarm-store",
@@ -6329,7 +6363,7 @@ dependencies = [
 
 [[package]]
 name = "fluxmux"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "crossterm",
  "flux-macros",
@@ -7337,7 +7371,9 @@ version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9155a582abd142abc056962c29e3ce5ff2ad5469f4246b537ed42c5deba857da"
 dependencies = [
+ "ctutils",
  "typenum",
+ "zeroize",
 ]
 
 [[package]]
@@ -8564,6 +8600,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kem"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
+dependencies = [
+ "crypto-common 0.2.2",
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9656,6 +9702,34 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ml-kem"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84ca78b66f46050d49fa21693ae8adab2081d8101b65d8067316b6b70b64a0d1"
+dependencies = [
+ "hybrid-array",
+ "kem",
+ "module-lattice",
+ "pkcs8 0.11.0",
+ "rand_core 0.10.1",
+ "sha3 0.12.0",
+ "shake",
+ "zeroize",
+]
+
+[[package]]
+name = "module-lattice"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4a1e412c8ee83a1c678f427806219c49c96b2511b9f07497514f0e43fb26155"
+dependencies = [
+ "ctutils",
+ "hybrid-array",
+ "num-traits",
+ "zeroize",
 ]
 
 [[package]]
@@ -11080,8 +11154,18 @@ version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
 dependencies = [
- "der",
- "spki",
+ "der 0.7.10",
+ "spki 0.7.3",
+]
+
+[[package]]
+name = "pkcs8"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
+dependencies = [
+ "der 0.8.3",
+ "spki 0.8.1",
 ]
 
 [[package]]
@@ -11476,7 +11560,7 @@ dependencies = [
 
 [[package]]
 name = "quillon-gpu-miner"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-gpu",
@@ -11486,34 +11570,34 @@ dependencies = [
 
 [[package]]
 name = "quillonos-claude"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "quillonos-coreutils"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "quillonos-init"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "quillonos-q-miner"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
 ]
 
 [[package]]
 name = "quillonos-readfile"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "quillonos-sh"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "quillonos-uname"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "quinn"
@@ -11666,6 +11750,12 @@ dependencies = [
  "getrandom 0.3.4",
  "serde",
 ]
+
+[[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rand_distr"
@@ -12693,9 +12783,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3e97a565f76233a6003f9f5c54be1d9c5bdfa3eccfb189469f11ec4901c47dc"
 dependencies = [
  "base16ct",
- "der",
+ "der 0.7.10",
  "generic-array",
- "pkcs8",
+ "pkcs8 0.10.2",
  "serdect",
  "subtle",
  "zeroize",
@@ -12999,6 +13089,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha3"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759"
+dependencies = [
+ "digest 0.11.3",
+ "keccak 0.2.1",
+ "sponge-cursor",
+]
+
+[[package]]
 name = "sha3-asm"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13006,6 +13107,17 @@ checksum = "a6287fd675f713484342a89cbf0a386abef5f15919cfad607e5e1f19e1e15331"
 dependencies = [
  "cc",
  "cfg-if",
+]
+
+[[package]]
+name = "shake"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a"
+dependencies = [
+ "digest 0.11.3",
+ "keccak 0.2.1",
+ "sponge-cursor",
 ]
 
 [[package]]
@@ -13025,11 +13137,11 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "sigil-ashwalker"
-version = "0.44.0"
+version = "0.45.0"
 
 [[package]]
 name = "sigil-cosmos-core"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "blake3",
  "flux-nations",
@@ -13040,7 +13152,7 @@ dependencies = [
 
 [[package]]
 name = "sigil-cosmos-mcp"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde_json",
  "sigil-cosmos-core",
@@ -13072,7 +13184,7 @@ dependencies = [
 
 [[package]]
 name = "sigil-dao-bridge-mcp"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "hex",
  "serde_json",
@@ -13167,7 +13279,7 @@ dependencies = [
 
 [[package]]
 name = "sigil-tip-wasm"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "serde_json",
  "sigil-tip-proof",
@@ -13661,8 +13773,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
 dependencies = [
  "base64ct",
- "der",
+ "der 0.7.10",
 ]
+
+[[package]]
+name = "spki"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ef958a98b9d5da290cfc78946e9f3e61e1e62a18db0d92cac0b83cc161491a9"
+dependencies = [
+ "base64ct",
+ "der 0.8.3",
+]
+
+[[package]]
+name = "sponge-cursor"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 
 [[package]]
 name = "sqisign-rs"

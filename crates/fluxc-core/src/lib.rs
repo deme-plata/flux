@@ -10,6 +10,7 @@ pub mod tdg_sched;
 pub mod combo_v2;
 pub mod stardust;
 pub mod magic;
+pub mod license;
 pub mod warm_bin_cache;
 pub mod ai_debug;
 pub use ::flux_net; // P1: extracted to its own flux-net crate; re-export keeps fluxc_core::flux_net::* stable
@@ -410,6 +411,10 @@ pub fn apply_wrapper_env(cmd: &mut Command) {
     cmd.env("RUSTC_WRAPPER", canonical_wrapper_path());
     cmd.env("FLUXC_WRAPPING", "1");
     cmd.env("REAL_RUSTC", env::var("REAL_RUSTC").unwrap_or_else(|_| "rustc".to_string()));
+    // The free edition's core limit (license.rs): after the full-speed period a build without
+    // a certificate runs at most license::FREE_CORES jobs. Every cargo fluxc starts passes
+    // through here, so this is the one place it is applied. It never fails a build.
+    license::apply_job_cap(cmd);
 }
 
 pub fn run_cargo(cargo_cmd: &str, config: &BuildConfig, extra_args: &[String]) {
@@ -431,7 +436,8 @@ pub fn run_cargo(cargo_cmd: &str, config: &BuildConfig, extra_args: &[String]) {
         cmd.args(["--package", &pkg]);
     }
 
-    for a in extra_args { cmd.arg(a); }
+    // A typed -j/--jobs would override the limit above, so it is lowered to it (license.rs).
+    for a in license::clamp_jobs(extra_args) { cmd.arg(a); }
 
     // Always-on wrapper (NOT gated on --provenance): a wrapper-less spawn here
     // would flip every unit's fingerprint vs the test/self/MCP builds. See
@@ -1490,7 +1496,7 @@ pub fn run_tests_multi(packages: &[String], extra: &[String]) {
     let release = extra.iter().any(|a| a == "--release" || a == "-r");
     if magic::preflight_cli(release).is_some() { process::exit(3); }
     let mut cmd = std::process::Command::new("cargo");
-    cmd.args(build_test_args_multi(packages, extra));
+    cmd.args(license::clamp_jobs(&build_test_args_multi(packages, extra)));
     apply_wrapper_env(&mut cmd);
     cmd.stdin(Stdio::null());
     let label = packages.join("+");
@@ -1517,7 +1523,7 @@ pub fn run_tests(package: Option<&str>, extra: &[String]) {
     let release = extra.iter().any(|a| a == "--release" || a == "-r");
     if magic::preflight_cli(release).is_some() { process::exit(3); }
     let mut cmd = std::process::Command::new("cargo");
-    cmd.args(build_test_args(package, extra));
+    cmd.args(license::clamp_jobs(&build_test_args(package, extra)));
     apply_wrapper_env(&mut cmd);
     cmd.stdin(Stdio::null());
     let mut pi = pulse_begin(&mut cmd);
@@ -1632,7 +1638,9 @@ pub fn print_usage() {
     println!("  fluxc explain CRATE   Explain a crate (path, deps, type)");
     println!("  fluxc version         Print version");
     println!("  fluxc setup | pilot | first-run   Native onboarding (replaces curl|bash)");
-    println!("  fluxc self-update     Fetch latest prebuilt into ~/.flux/bin\n");
+    println!("  fluxc self-update     Fetch latest prebuilt into ~/.flux/bin");
+    println!("  fluxc license         Which edition is this (free / Certified)? Install or check a certificate");
+    println!("  fluxc panel           Open the Control Panel (an extra for Flux Certified)\n");
     println!("Analysis & Optimization:");
     println!("  fluxc architect       Quantum Architecture Oracle — 6-dim blueprint");
     println!("  fluxc sigil-plan      SIGIL release plan — Cortex-optimized roadmap");

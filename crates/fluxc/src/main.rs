@@ -911,6 +911,8 @@ fn main() {
         }
         Some("pulse") => cmd_pulse(&subcommand_args[1..]),
         Some("stardust") => cmd_stardust(&subcommand_args[1..]),
+        Some("license") => std::process::exit(fluxc_core::license::cli(&subcommand_args[1..])),
+        Some("panel") => std::process::exit(fluxc_core::license::cli_panel()),
         Some("magic") => cmd_magic(&subcommand_args[1..], &config),
         Some("tdg") => {
             match subcommand_args.get(1).map(|s| s.as_str()) {

@@ -378,7 +378,7 @@ pub fn line(st: &Status, ncpu: usize) -> Option<String> {
     let mut s = match &st.edition {
         Edition::Certified { .. } => return None,
         Edition::FullSpeed { days_left } => format!(
-            "  ⚡ Flux free edition · full speed for {days_left} more day{}, then builds use up to {FREE_CORES} cores · {LICENSE_URL}",
+            "  ⚡ Flux free edition · full speed for {days_left} more day{}, then builds use up to {FREE_CORES} cores and the read-along comes once a day · {LICENSE_URL}",
             if *days_left == 1 { "" } else { "s" }),
         Edition::Limited { cores } if ncpu > *cores => format!(
             "  ⚡ Flux free edition · this build uses {cores} of {ncpu} cores · Certified uses all of them: {LICENSE_URL}"),
@@ -527,10 +527,14 @@ pub fn cli_panel() -> i32 {
         _ => None,
     };
     let Some(cert) = cert else {
-        println!("  The Control Panel is an extra for Flux Certified.");
-        println!("  This machine runs the free edition. {LICENSE_URL}");
+        println!("  The Control Panel isn't finished yet, so it isn't open.");
         return 1;
     };
+    // Closed until it is finished. FLUX_PANEL_PREVIEW=1 opens it for whoever is building it.
+    if std::env::var("FLUX_PANEL_PREVIEW").ok().as_deref() != Some("1") {
+        println!("  The Control Panel isn't finished yet, so it isn't open.");
+        return 1;
+    }
     let url = panel_url(&cert);
     println!("  ✓ Flux Certified ({}). Your Control Panel:", cert.name);
     println!("  {url}");
@@ -670,7 +674,7 @@ pub fn cli(args: &[String]) -> i32 {
         }
         "panel" => cli_panel(),
         _ => {
-            eprintln!("usage: fluxc license [status [--json] | verify FILE | install FILE | panel | issue --name NAME …]");
+            eprintln!("usage: fluxc license [status [--json] | verify FILE | install FILE | issue --name NAME …]");
             2
         }
     }

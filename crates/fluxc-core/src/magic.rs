@@ -418,12 +418,15 @@ pub fn render_guard(g: &Guard) -> String {
 pub fn preflight_cli(release: bool) -> Option<Guard> {
     if mode() == "off" { return None; }
     let g = guard(release);
+    let plain = crate::story::speaking();
     if g.verdict == "refuse" {
+        if plain { eprintln!("{}", crate::story::guard_words(&g)); }
         eprintln!("{}", render_guard(&g));
         return Some(g);
     }
     if g.verdict == "warn" && std::env::var("FLUX_PULSE_QUIET").is_err() {
-        eprintln!("{}", render_guard(&g));
+        let w = if plain { crate::story::guard_words(&g) } else { render_guard(&g) };
+        if !w.is_empty() { eprintln!("{w}"); }
     }
     None
 }

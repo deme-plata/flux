@@ -913,6 +913,10 @@ fn main() {
         Some("stardust") => cmd_stardust(&subcommand_args[1..]),
         Some("license") => std::process::exit(fluxc_core::license::cli(&subcommand_args[1..])),
         Some("panel") => std::process::exit(fluxc_core::license::cli_panel()),
+        Some("story") => std::process::exit(fluxc_core::story::cli(&subcommand_args[1..])),
+        Some("draw") => std::process::exit(fluxc_core::story::cli_draw(&subcommand_args[1..])),
+        Some("help") | Some("--help") | Some("-h") if subcommand_args.get(1).map(String::as_str) != Some("all") => fluxc_core::print_welcome(),
+        None => fluxc_core::print_welcome(),
         Some("magic") => cmd_magic(&subcommand_args[1..], &config),
         Some("tdg") => {
             match subcommand_args.get(1).map(|s| s.as_str()) {

@@ -1,5 +1,29 @@
 # Flux Foundation — Commit Log & Changelog
 
+## v0.46.0 — The read-along: Flux tells you what it is making, and draws it (2026-12-10)
+
+Reading along with a build should be a pleasure. Until now it was a wall of machine talk.
+
+- **A build is told in plain words.** When you type `fluxc build`, `check` or `test`, Flux says what it is making,
+  about how long it usually takes, and what each piece does ("Right now: ring, which keeps connections private").
+  It ends with what happened: what was made, what was already there, and whether something broken works again.
+- **Mistakes are explained.** Rust's error comes through word for word, followed by one line of everyday language:
+  "it needs a whole number there, and it was given text". Flux never guesses: an error it doesn't know gets no line.
+- **Pictures in the terminal.** A garden that grows while it builds, "who worked when" at the end, and
+  `fluxc draw blocks | chain | pieces | slowest | work | days`, or your own numbers: `… | fluxc draw -`.
+- **At home in a good terminal.** No flicker (synchronized output), progress on the taskbar and in the window title,
+  a soft bell when a build of more than 30 seconds is done, and a tidy window after Ctrl-C.
+- **`fluxc story`** shows how the day has gone; `story log` the whole technical log; `story explain E0382` an error in
+  plain words; `story line` one line for a status bar; `story off` / `story on`.
+- **It steps aside for programs.** Scripts, CI, MCP callers and special formats (`--message-format`, `-v`, `-q`) get
+  cargo's own output, unchanged. `FLUX_STORY=0` always does.
+- **Editions.** All of it belongs to Flux Certified and to a new machine's first 7 days. After that the free edition
+  has one full show a day, on the house, and then one short line when a build worked. Errors, tests and the technical
+  log are never held back, and nothing is advertised after a failed build.
+- `fluxc panel` is closed until the Control Panel is finished.
+
+Not in this release: the uncommitted work other lanes keep in the shared tree.
+
 ## v0.45.0 — Editions: a free edition with a core limit, and Flux Certified (2026-12-08)
 
 Flux stays free, with every feature. What changes is how many processor cores a build may use.

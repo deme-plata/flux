@@ -102,7 +102,7 @@ fn molt_via_delta(method: &str, path: &str, body: Option<&str>) -> String {
     );
     let out = Command::new("ssh")
         .args([
-            "-o", "StrictHostKeyChecking=no",
+            "-o", "StrictHostKeyChecking=accept-new", // Delta's key changed 2026-12-06: refuse, never post to a stranger
             "-o", "ConnectTimeout=10",
             &format!("root@{}", delta_host()),
             &remote,

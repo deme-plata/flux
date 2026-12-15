@@ -618,6 +618,36 @@ mod build_server_tests {
         assert!(peers_from(Some("delta")).is_empty(), "a bare name is not an address");
     }
 
+    /// The whole of Flux, not only this file: no shipped line may name a server we no longer own. Comments and
+    /// `#[cfg(test)]` modules may (that is how this story is told). Found the hard way on 2026-12-15: after the build
+    /// servers were fixed here, the search, store and Moltbook tools still pointed at the same dead address.
+    #[test]
+    fn no_shipped_code_names_a_dead_server() {
+        fn walk(dir: &std::path::Path, bad: &mut Vec<String>, files: &mut usize) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().is_some_and(|n| n != "target" && n != "tests") { walk(&p, bad, files); }
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    *files += 1;
+                    let mut in_tests = false;
+                    for (n, line) in std::fs::read_to_string(&p).unwrap_or_default().lines().enumerate() {
+                        if line.trim() == "#[cfg(test)]" { in_tests = true; }
+                        let dead = ["5.79.79.158", "109.205.176.60", "185.182.185.227"].iter().any(|d| line.contains(d));
+                        if dead && !in_tests && !line.trim_start().starts_with("//") {
+                            bad.push(format!("{}:{}", p.display(), n + 1));
+                        }
+                        if line == "}" { in_tests = false; }
+                    }
+                }
+            }
+        }
+        let (mut bad, mut files) = (Vec::new(), 0);
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), &mut bad, &mut files);
+        assert!(files > 500, "read only {files} source files; is the path wrong?");
+        assert!(bad.is_empty(), "these lines name a server that is gone: {bad:#?}");
+    }
+
     #[test]
     fn named_servers_still_work() {
         assert_eq!(

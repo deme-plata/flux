@@ -43,9 +43,8 @@ pub use swarm::{sigil_topic, SIGIL_G0_BLOCKS_TOPIC, COMBO_AFFINITY_TOPIC};
 pub use libp2p::PeerId;
 
 /// Default bootstrap peers — always configured for out-of-the-box P2P.
-/// Delta (5.79.79.158) and Epsilon (89.149.241.126) are the core mesh.
+/// Epsilon (89.149.241.126) is the core mesh; Delta is gone (its address has a new owner since 2026-12-06).
 pub const DEFAULT_BOOTSTRAP_PEERS: &[(&str, &str)] = &[
-    ("delta",  "/ip4/5.79.79.158/tcp/9003"),
     ("epsilon","/ip4/89.149.241.126/tcp/9003"),
 ];
 
@@ -1524,10 +1523,8 @@ mod tests {
     fn test_default_bootstrap_has_peers() {
         let config = NetworkConfig::default();
         assert!(!config.bootstrap_peers.is_empty(), "Default config must have bootstrap peers");
-        // Delta should be in the list
-        let has_delta = config.bootstrap_peers.iter()
-            .any(|a| a.contains("5.79.79.158"));
-        assert!(has_delta, "Default bootstrap must include Delta (5.79.79.158)");
+        assert!(config.bootstrap_peers.iter().any(|a| a.contains("89.149.241.126")), "Default bootstrap must include Epsilon");
+        assert!(!config.bootstrap_peers.iter().any(|a| a.contains("5.79.79.158")), "Delta is gone; its address has a new owner");
     }
 
     #[test]

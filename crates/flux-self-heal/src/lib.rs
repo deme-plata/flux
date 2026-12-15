@@ -187,7 +187,6 @@ impl SelfHealMonitor {
                         HealAction::Reconnect {
                             peers: vec![
                                 "/ip4/89.149.241.126/tcp/9003".into(),
-                                "/ip4/5.79.79.158/tcp/9003".into(),
                             ],
                         }
                     } else {
@@ -364,7 +363,6 @@ pub fn quick_heal() -> Vec<HealEvent> {
             action: HealAction::Reconnect {
                 peers: vec![
                     "/ip4/89.149.241.126/tcp/9003".into(),
-                    "/ip4/5.79.79.158/tcp/9003".into(),
                 ],
             },
             resolved: false,

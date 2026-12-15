@@ -686,7 +686,7 @@ fn flux_peer_list(_args: &Value) -> String {
         }
         (None, _, true) => {
             report.push_str("  Status: ⚪ No active P2P swarm\n");
-            report.push_str("  Bootstrap: Delta (5.79.79.158:9003), Epsilon (89.149.241.126:9003)\n");
+            report.push_str("  Bootstrap: Epsilon (89.149.241.126:9003)\n");
             report.push_str("  Features: Noise/Yamux/gossipsub/Kademlia/DAGKnight/SAP/X-Algo/Entanglement\n");
             report.push_str("  Tip: start fluxc serve or call NetworkManager::start()\n");
         }
@@ -811,7 +811,7 @@ fn flux_sap_status(_args: &Value) -> String {
         report.push_str("## SAP\n  Status: ⚪ Offline (no P2P swarm)\n");
         report.push_str("## X-Algo\n  Status: ⚪ Offline\n");
         report.push_str("## Entanglement\n  Status: ⚪ Offline\n");
-        report.push_str("\n  Bootstrap peers: Delta (5.79.79.158:9003), Epsilon (89.149.241.126:9003)\n");
+        report.push_str("\n  Bootstrap peers: Epsilon (89.149.241.126:9003)\n");
         report.push_str("  Start: fluxc serve + NetworkManager::start()\n");
     }
 

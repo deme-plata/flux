@@ -88,7 +88,7 @@ pub fn register(registry: &mut ToolRegistry) {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "nodes": { "type": "array", "items": { "type": "string" }, "description": "Fleet node aliases (epsilon, delta, beta, local)" },
+                    "nodes": { "type": "array", "items": { "type": "string" }, "description": "Fleet node aliases (today only this machine: local, epsilon)" },
                     "sync": { "type": "boolean", "description": "Execute sync_pair merge (default false)" }
                 },
                 "additionalProperties": false
@@ -166,13 +166,9 @@ fn local_manifest() -> Manifest {
     m
 }
 
-fn node_ssh_host(node: &str) -> Option<&'static str> {
-    match node {
-        "local" | "epsilon" => None,
-        "delta" => Some("root@5.79.79.158"),
-        "beta" => Some("root@185.182.185.227"),
-        _ => None,
-    }
+/// The SSH address of another fleet machine. None today: Delta, Gamma and Beta are gone (2026-12-15).
+fn node_ssh_host(_node: &str) -> Option<&'static str> {
+    None
 }
 
 fn flux_aether_ingest(args: &Value) -> String {

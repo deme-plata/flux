@@ -491,7 +491,6 @@ fn http_get(host: &str, port: u16, path: &str) -> Result<String, String> {
 /// Query the fleet node status from API endpoints.
 pub fn fleet_status() -> Result<Vec<FleetNodeCli>, String> {
     let peers: Vec<(&str, &str, u16)> = vec![
-        ("Delta", "5.79.79.158", 8181),
         ("Epsilon", "89.149.241.126", 8181),
     ];
     let mut nodes = Vec::new();

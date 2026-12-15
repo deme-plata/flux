@@ -11,7 +11,7 @@ pub fn register(registry: &mut ToolRegistry) {
     registry.register(
         ToolDef {
             name: "flux_fleet_search",
-            description: "Federated search: local flux_search + optional SSH fan-out to fleet nodes (epsilon, delta, beta). Deduplicates by URL. Read-only — no reindex unless reindex=true.",
+            description: "Federated search: local flux_search + optional SSH fan-out to fleet nodes (today only this machine: local, epsilon). Deduplicates by URL. Read-only — no reindex unless reindex=true.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -34,13 +34,9 @@ fn index_path() -> PathBuf {
         .unwrap_or_else(|_| crate::handlers::ws().join("target/flux-search/index.json"))
 }
 
-fn node_host(node: &str) -> Option<&'static str> {
-    match node {
-        "local" | "epsilon" => None,
-        "delta" => Some("root@5.79.79.158"),
-        "beta" => Some("root@185.182.185.227"),
-        _ => None,
-    }
+/// The SSH address of another fleet machine. None today: Delta, Gamma and Beta are gone (2026-12-15).
+fn node_host(_node: &str) -> Option<&'static str> {
+    None
 }
 
 fn local_search(query: &str, per_page: usize, reindex: bool) -> Vec<(String, String, f64)> {
@@ -127,7 +123,7 @@ fn flux_fleet_search(args: &Value) -> String {
                 .filter_map(|x| x.as_str().map(String::from))
                 .collect()
         })
-        .unwrap_or_else(|| vec!["local".into(), "delta".into()]);
+        .unwrap_or_else(|| vec!["local".into()]);
 
     let mut merged: Vec<(String, String, f64)> = Vec::new();
     let mut seen = BTreeSet::new();

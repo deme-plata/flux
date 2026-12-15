@@ -697,7 +697,6 @@ fn render_p2p(frame: &mut ratatui::Frame, area: Rect, app: &App) {
         Line::from(vec![Span::raw("  Transport:     "), Span::styled("TCP + Noise + Yamux", Style::default().fg(Color::Green))]),
         Line::from(vec![Span::raw("  Gossipsub:     "), Span::styled("v1.1 (5 topics)", Style::default().fg(Color::Cyan))]),
         Line::from(""),
-        Line::from(vec![Span::styled("  Delta (5.79.79.158):    ", Style::default().fg(Color::DarkGray)), Span::styled("⏳ connecting", Style::default().fg(Color::Yellow))]),
         Line::from(vec![Span::styled("  Epsilon (89.149.241):   ", Style::default().fg(Color::DarkGray)), Span::styled("✅ synced 18.2M", Style::default().fg(Color::Green))]),
         Line::from(""),
         Line::from(vec![Span::styled("  [🔄 Restart Swarm] ", Style::default().bg(Color::Rgb(180, 120, 0)).fg(Color::Black))]),

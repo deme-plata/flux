@@ -1,6 +1,6 @@
 //! flux-p2p-test — Direct P2P mesh test Epsilon ↔ Delta.
 //! Uses raw libp2p Swarm events (not broken event channel).
-//!   Epsilon: flux-p2p-test --peer /ip4/5.79.79.158/tcp/9003
+//!   Epsilon: flux-p2p-test --peer /ip4/89.149.241.126/tcp/9003
 //!   Delta:   flux-p2p-test --peer /ip4/89.149.241.126/tcp/9003
 
 use flux_p2p::swarm::{FluxSwarmManager, FluxSwarmConfig, TransportMode};
@@ -15,7 +15,7 @@ async fn main() {
         .position(|a| a == "--peer")
         .and_then(|i| args.get(i + 1))
         .map(|s| s.parse().expect("invalid peer addr"))
-        .unwrap_or_else(|| "/ip4/5.79.79.158/tcp/9003".parse().unwrap());
+        .unwrap_or_else(|| "/ip4/89.149.241.126/tcp/9003".parse().unwrap());
 
     let node_id = std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".into());
 

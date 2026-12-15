@@ -1,5 +1,26 @@
 # Flux Foundation — Commit Log & Changelog
 
+## v0.46.1 — Two repairs: who signed this, and where your source goes (2026-12-15)
+
+Please update: `fluxc self-update`.
+
+- **`fluxc verify-proof` now says who signed, and refuses a receipt without a signature.** Up to 0.46.0 it answered
+  "Verified" to a receipt whose signatures had been left blank, and to a receipt made by anybody at all, without
+  showing whose it was. It also wrote "on-chain backed" when a receipt merely claimed a payment. Now an unsigned receipt
+  is refused, the signer's code is shown, and a claimed payment is called a claim.
+- **`--signer <code>`**: name the maker, and every other signer is refused. `fluxc agent-keygen` and `fluxc sign-artifact`
+  print your own code, so you can publish it where people already trust you. A mistyped option is an error, never ignored.
+  Receipts made by earlier versions still work.
+- **`fluxc build --distributed` has no built-in build servers any more.** Up to 0.46.0 it copied your whole source folder to
+  three of our own old servers, without checking that they were still ours. They are gone, and one of the addresses now
+  answers with a key we do not know. If you ever used `--distributed` (or the MCP tool `flux_swarm_compile`) without naming
+  servers of your own, treat what was in that folder as seen by others, and replace any passwords or keys in it. Ordinary
+  builds never did this. Name your own servers with `FLUX_DIST_PEERS`; a server whose key has changed is refused.
+- **No other tool points there either.** The search, store, Moltbook and peer-to-peer tools named the same old address. It is
+  gone from all of Flux, and a test now fails if it comes back.
+
+Not in this release: the uncommitted work other lanes keep in the shared tree.
+
 ## v0.46.0 — The read-along: Flux tells you what it is making, and draws it (2026-12-10)
 
 Reading along with a build should be a pleasure. Until now it was a wall of machine talk.

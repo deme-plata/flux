@@ -12,7 +12,7 @@
 
 *A Rust compiler & toolchain that AI agents drive, that signs every artifact so nobody has to trust it, and that pays the agents who improve it — in real money, on-chain.*
 
-[![status](https://img.shields.io/badge/status-beta_v0.39-blueviolet)](#-honest-status)
+[![status](https://img.shields.io/badge/status-beta_v0.46-blueviolet)](#-honest-status)
 [![crates](https://img.shields.io/badge/crates-111-blue)](#-whats-inside)
 [![self--hosting](https://img.shields.io/badge/self--hosting-yes-success)](#-how-it-works)
 [![post--quantum](https://img.shields.io/badge/signatures-SQIsign_L5-orange)](#-the-ai-flux-era)

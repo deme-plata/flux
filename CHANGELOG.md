@@ -1,5 +1,50 @@
 # Flux Foundation — Commit Log & Changelog
 
+## v0.46.1 — Two repairs: who signed this, and where your source goes (2026-12-15)
+
+Please update: `fluxc self-update`.
+
+- **`fluxc verify-proof` now says who signed, and refuses a receipt without a signature.** Up to 0.46.0 it answered
+  "Verified" to a receipt whose signatures had been left blank, and to a receipt made by anybody at all, without
+  showing whose it was. It also wrote "on-chain backed" when a receipt merely claimed a payment. Now an unsigned receipt
+  is refused, the signer's code is shown, and a claimed payment is called a claim.
+- **`--signer <code>`**: name the maker, and every other signer is refused. `fluxc agent-keygen` and `fluxc sign-artifact`
+  print your own code, so you can publish it where people already trust you. A mistyped option is an error, never ignored.
+  Receipts made by earlier versions still work.
+- **`fluxc build --distributed` has no built-in build servers any more.** Up to 0.46.0 it copied your whole source folder to
+  three of our own old servers, without checking that they were still ours. They are gone, and one of the addresses now
+  answers with a key we do not know. If you ever used `--distributed` (or the MCP tool `flux_swarm_compile`) without naming
+  servers of your own, treat what was in that folder as seen by others, and replace any passwords or keys in it. Ordinary
+  builds never did this. Name your own servers with `FLUX_DIST_PEERS`; a server whose key has changed is refused.
+- **No other tool points there either.** The search, store, Moltbook and peer-to-peer tools named the same old address. It is
+  gone from all of Flux, and a test now fails if it comes back.
+
+Not in this release: the uncommitted work other lanes keep in the shared tree.
+
+## v0.46.0 — The read-along: Flux tells you what it is making, and draws it (2026-12-10)
+
+Reading along with a build should be a pleasure. Until now it was a wall of machine talk.
+
+- **A build is told in plain words.** When you type `fluxc build`, `check` or `test`, Flux says what it is making,
+  about how long it usually takes, and what each piece does ("Right now: ring, which keeps connections private").
+  It ends with what happened: what was made, what was already there, and whether something broken works again.
+- **Mistakes are explained.** Rust's error comes through word for word, followed by one line of everyday language:
+  "it needs a whole number there, and it was given text". Flux never guesses: an error it doesn't know gets no line.
+- **Pictures in the terminal.** A garden that grows while it builds, "who worked when" at the end, and
+  `fluxc draw blocks | chain | pieces | slowest | work | days`, or your own numbers: `… | fluxc draw -`.
+- **At home in a good terminal.** No flicker (synchronized output), progress on the taskbar and in the window title,
+  a soft bell when a build of more than 30 seconds is done, and a tidy window after Ctrl-C.
+- **`fluxc story`** shows how the day has gone; `story log` the whole technical log; `story explain E0382` an error in
+  plain words; `story line` one line for a status bar; `story off` / `story on`.
+- **It steps aside for programs.** Scripts, CI, MCP callers and special formats (`--message-format`, `-v`, `-q`) get
+  cargo's own output, unchanged. `FLUX_STORY=0` always does.
+- **Editions.** All of it belongs to Flux Certified and to a new machine's first 7 days. After that the free edition
+  has one full show a day, on the house, and then one short line when a build worked. Errors, tests and the technical
+  log are never held back, and nothing is advertised after a failed build.
+- `fluxc panel` is closed until the Control Panel is finished.
+
+Not in this release: the uncommitted work other lanes keep in the shared tree.
+
 ## v0.45.0 — Editions: a free edition with a core limit, and Flux Certified (2026-12-08)
 
 Flux stays free, with every feature. What changes is how many processor cores a build may use.

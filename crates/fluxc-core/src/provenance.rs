@@ -55,8 +55,13 @@ pub struct VerifiedProof {
     pub source_hash: [u8; 32],
     pub artifact_hash: [u8; 32],
     pub timestamp_us: u64,
+    /// What the signer CLAIMS paid for the work. Nothing here looks it up on a chain.
     pub settle_tx: Option<[u8; 32]>,
+    /// True when a payment is claimed (see `settle_tx`), not when one was found.
     pub on_chain_backed: bool,
+    /// The code of the key set whose signature was checked ([`signer_code`]). `None` means the
+    /// proof carries NO signature: only the hash was compared, and anyone can write a hash.
+    pub signer: Option<String>,
 }
 
 #[derive(Debug)]
@@ -197,8 +202,24 @@ fn canonical_bundle_bytes(p: &ProvenanceProof) -> Vec<u8> {
     out
 }
 
-/// Verify a proof against the artifact bytes. The signature check is skipped if the
-/// proof has empty signature fields (unsigned scaffold mode).
+/// One short code for the keys that sign a proof: BLAKE3 over both public keys, as 64 hex characters.
+/// A maker publishes it where people already trust them; `fluxc verify-proof <file> --signer <code>`
+/// then accepts that maker's receipts and nobody else's.
+pub fn signer_code(sqisign_pubkey: &[u8], ed25519_pubkey: &[u8]) -> String {
+    let mut h = Hasher::new();
+    h.update(b"flux signer code v1\0");
+    for key in [sqisign_pubkey, ed25519_pubkey] {
+        h.update(&(key.len() as u32).to_le_bytes());
+        h.update(key);
+    }
+    hex(h.finalize().as_bytes())
+}
+
+/// Verify a proof against the artifact bytes.
+///
+/// 🪤 `Ok` alone is not "the maker signed this": a proof without any signature also returns `Ok`, with
+/// `signer: None` (hash-only scaffold), and a valid signature can come from anybody. For a yes/no
+/// answer to show a person, use [`check_receipt`].
 pub fn verify(
     artifact_bytes: &[u8],
     proof: &ProvenanceProof,
@@ -215,7 +236,7 @@ pub fn verify(
     //     validate over the bound record (a stripped/extended bundle is rejected).
     //   - only SQIsign present -> legacy single-leg verify (backward compatible).
     //   - neither present      -> unsigned scaffold, hash-only.
-    if !proof.ed25519_sig.is_empty() {
+    let signer = if !proof.ed25519_sig.is_empty() {
         use flux_sqisign::hybrid::{HybridSignature, SchemeId, SchemeSignature};
         let record = canonical_bundle_bytes(proof);
         let bundle = HybridSignature {
@@ -243,13 +264,16 @@ pub fn verify(
         if !r.all_valid {
             return Err(ProvenanceError::InvalidSignature);
         }
+        Some(signer_code(&proof.sqisign_pubkey, &proof.ed25519_pubkey))
     } else if !proof.sqisign_sig.is_empty() && !proof.sqisign_pubkey.is_empty() {
         let msg = canonical_bundle_bytes(proof);
         match flux_sqisign::verify(&msg, &proof.sqisign_sig, &proof.sqisign_pubkey) {
-            Ok(true) => {}
+            Ok(true) => Some(signer_code(&proof.sqisign_pubkey, &[])),
             _ => return Err(ProvenanceError::InvalidSignature),
         }
-    }
+    } else {
+        None
+    };
     let on_chain_backed = proof.settle_tx != [0u8; 32];
     Ok(VerifiedProof {
         agent_wallet: proof.agent_wallet,
@@ -258,7 +282,98 @@ pub fn verify(
         timestamp_us: proof.timestamp_us,
         settle_tx: if on_chain_backed { Some(proof.settle_tx) } else { None },
         on_chain_backed,
+        signer,
     })
+}
+
+/// Check a file against its receipt and say what that proves, for a person: `(accepted, text)`.
+///
+/// Refused: a changed file, a bad signature, NO signature, and (when `expected_signer` is given) a
+/// signature by anybody else. Accepted without `expected_signer` means "unchanged since it was
+/// signed"; the text then shows the signer's code and says that Flux cannot know whose it is.
+pub fn check_receipt(
+    name: &str,
+    artifact_bytes: &[u8],
+    proof: &ProvenanceProof,
+    expected_signer: Option<&str>,
+) -> (bool, String) {
+    let v = match verify(artifact_bytes, proof) {
+        Ok(v) => v,
+        Err(e) => return (false, format!("✗ Verification failed: {e}\n")),
+    };
+    let Some(signer) = v.signer else {
+        return (false, format!(
+            "✗ Not verified: this receipt has no signature, so it proves nothing. Anyone could have written it.\n  artifact:        {name} ({} bytes)\n",
+            artifact_bytes.len()
+        ));
+    };
+    if let Some(want) = expected_signer {
+        if !want.eq_ignore_ascii_case(&signer) {
+            return (false, format!(
+                "✗ Not verified: the signature is good, but it is somebody else's.\n  you expected:    {}\n  signed by:       {signer}\n",
+                want.to_ascii_lowercase()
+            ));
+        }
+    }
+    let mut t = String::new();
+    t.push_str(match expected_signer {
+        Some(_) => "✓ Verified: the file is unchanged, and it was signed by the signer you named\n",
+        None => "✓ Verified: the file is unchanged since it was signed\n",
+    });
+    t.push_str(&format!("  artifact:        {name} ({} bytes)\n", artifact_bytes.len()));
+    t.push_str(&format!("  artifact BLAKE3: {}\n", hex(&v.artifact_hash)));
+    t.push_str(&format!("  source BLAKE3:   {}\n", hex(&v.source_hash)));
+    t.push_str(&format!("  timestamp:       {}us\n", v.timestamp_us));
+    t.push_str(&format!("  signature:       {}\n", if proof.ed25519_sig.is_empty() {
+        format!("✓ SQIsign-L5 ({}B sig, {}B pubkey)", proof.sqisign_sig.len(), proof.sqisign_pubkey.len())
+    } else {
+        format!("✓ require-both: SQIsign-L5 ({}B) + Ed25519 ({}B)", proof.sqisign_sig.len(), proof.ed25519_sig.len())
+    }));
+    t.push_str(&format!("  signed by:       {signer}\n"));
+    if v.agent_wallet != [0u8; 32] {
+        t.push_str(&format!("  agent wallet:    qnk{} (the signer says so)\n", hex(&v.agent_wallet)));
+    }
+    if let Some(tx) = v.settle_tx {
+        t.push_str(&format!("  payment:         {} (the signer says so; Flux did not look it up)\n", hex(&tx)));
+    }
+    if expected_signer.is_none() {
+        t.push_str("  Whose code is that? Flux cannot know. Compare it with the code the maker publishes, or let Flux do it:\n");
+        t.push_str(&format!("    fluxc verify-proof {name} --signer <the maker's code>\n"));
+    }
+    (true, t)
+}
+
+/// The arguments after `fluxc verify-proof`: `(artifact, proof path, expected signer)`.
+/// Strict on purpose: a mistyped `--signer` that was skipped would turn the check off in silence.
+pub fn parse_verify_args(args: &[String]) -> Result<(String, String, Option<String>), String> {
+    let (mut files, mut signer) = (Vec::new(), None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let value = match a.strip_prefix("--signer") {
+            Some("") => Some(it.next().cloned().unwrap_or_default()),
+            Some(rest) if rest.starts_with('=') => Some(rest[1..].to_string()),
+            _ => None,
+        };
+        if let Some(code) = value {
+            let code = code.trim().to_ascii_lowercase();
+            if code.len() != 64 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("--signer needs the maker's whole code: 64 characters, 0-9 and a-f".into());
+            }
+            if signer.replace(code).is_some() {
+                return Err("--signer was given twice".into());
+            }
+        } else if a.starts_with('-') {
+            return Err(format!("unknown option {a}"));
+        } else {
+            files.push(a.clone());
+        }
+    }
+    match files.as_slice() {
+        [f] => Ok((f.clone(), format!("{f}.proof"), signer)),
+        [f, p] => Ok((f.clone(), p.clone(), signer)),
+        [] => Err("which file?".into()),
+        _ => Err("too many files".into()),
+    }
 }
 
 /// Load the agent's SQIsign keypair from the FLUX_AGENT_KEY_PATH env var (a JSON file
@@ -630,6 +745,95 @@ mod tests {
         let proof = emit_signed(&ctx, &sk, &pk).unwrap();
         assert!(proof.ed25519_sig.is_empty(), "legacy proof has no ed leg");
         assert!(verify(&ctx.artifact_bytes, &proof).is_ok());
+    }
+
+    fn signed(artifact: &[u8], keys: &(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)) -> ProvenanceProof {
+        let ctx = ProvenanceContext {
+            artifact_bytes: artifact.to_vec(), source_bytes: b"s".to_vec(),
+            agent_wallet: [0; 32], swarm_task_id: [0; 16],
+            settle_tx: None, fluxc_git: [0; 20], fluxc_version: 1,
+        };
+        emit_signed_hybrid(&ctx, &keys.0, &keys.1, &keys.2, &keys.3).expect("sign")
+    }
+    fn new_keys() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+        let (ssk, spk) = flux_sqisign::keygen();
+        let (esk, epk) = flux_sqisign::hybrid::ed25519_keygen();
+        (ssk, spk, esk, epk)
+    }
+
+    /// Up to v0.46.0 a receipt with blank signatures was answered "✓ Verified … on-chain backed ✓", exit 0.
+    #[test]
+    fn a_receipt_without_a_signature_is_refused() {
+        let keys = new_keys();
+        let good = signed(b"file", &keys);
+        let mut blank = good.clone();
+        blank.settle_tx = [7; 32];
+        (blank.sqisign_sig, blank.sqisign_pubkey, blank.ed25519_sig, blank.ed25519_pubkey) = Default::default();
+        // every way to leave a signature out, not only the tidy one
+        let mut sig_without_key = good.clone();
+        sig_without_key.ed25519_sig.clear();
+        sig_without_key.sqisign_pubkey.clear();
+        let mut key_without_sig = good.clone();
+        key_without_sig.ed25519_sig.clear();
+        key_without_sig.sqisign_sig.clear();
+        for (what, p) in [("blank", &blank), ("signature without its key", &sig_without_key), ("key without a signature", &key_without_sig)] {
+            let (ok, text) = check_receipt("f", b"file", p, None);
+            assert!(!ok, "{what}: {text}");
+            assert!(text.contains("no signature") && !text.contains('✓'), "{what}: {text}");
+            assert!(!check_receipt("f", b"file", p, Some(&signer_code(&keys.1, &keys.3))).0, "{what}, with the signer named");
+        }
+    }
+
+    #[test]
+    fn a_strangers_receipt_is_refused_when_the_maker_is_named() {
+        let (maker, stranger) = (new_keys(), new_keys());
+        let code = signer_code(&maker.1, &maker.3);
+        let (ok, text) = check_receipt("f", b"file", &signed(b"file", &maker), Some(&code));
+        assert!(ok && text.contains("the signer you named") && text.contains("✓ require-both"), "{text}");
+        assert!(check_receipt("f", b"file", &signed(b"file", &maker), Some(&code.to_uppercase())).0);
+        let evil = signed(b"evil", &stranger);
+        let (ok, text) = check_receipt("f", b"evil", &evil, Some(&code));
+        assert!(!ok && text.contains("somebody else's") && text.contains(&code), "{text}");
+        // without a name the check can only say "unchanged": it must show the code and say what is missing
+        let (ok, text) = check_receipt("f", b"evil", &evil, None);
+        assert!(ok && text.contains(&signer_code(&stranger.1, &stranger.3)) && text.contains("Flux cannot know"), "{text}");
+        // the maker's public keys pasted over the stranger's signatures do not help
+        let mut pasted = evil.clone();
+        (pasted.sqisign_pubkey, pasted.ed25519_pubkey) = (maker.1.clone(), maker.3.clone());
+        assert!(!check_receipt("f", b"evil", &pasted, Some(&code)).0);
+        // one leg from each is a third signer, not the maker
+        assert_ne!(signer_code(&maker.1, &stranger.3), code);
+        assert_ne!(signer_code(&maker.1, &[]), code);
+        // a changed file stays refused, whoever is named
+        assert!(!check_receipt("f", b"changed", &signed(b"file", &maker), Some(&code)).0);
+    }
+
+    #[test]
+    fn a_claimed_payment_is_shown_as_a_claim() {
+        let (ssk, spk, esk, epk) = new_keys();
+        let ctx = ProvenanceContext {
+            artifact_bytes: b"file".to_vec(), source_bytes: b"s".to_vec(),
+            agent_wallet: [0x22; 32], swarm_task_id: [0; 16],
+            settle_tx: Some([7; 32]), fluxc_git: [0; 20], fluxc_version: 1,
+        };
+        let p = emit_signed_hybrid(&ctx, &ssk, &spk, &esk, &epk).unwrap();
+        let (ok, text) = check_receipt("f", b"file", &p, None);
+        assert!(ok && text.contains("Flux did not look it up") && !text.contains("on-chain backed"), "{text}");
+    }
+
+    #[test]
+    fn verify_arguments_are_strict() {
+        let a = |s: &str| parse_verify_args(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        let code = "ab".repeat(32);
+        assert_eq!(a("app"), Ok(("app".into(), "app.proof".into(), None)));
+        assert_eq!(a("app other.proof"), Ok(("app".into(), "other.proof".into(), None)));
+        assert_eq!(a(&format!("app --signer {code}")), Ok(("app".into(), "app.proof".into(), Some(code.clone()))));
+        assert_eq!(a(&format!("--signer={} app", code.to_uppercase())), Ok(("app".into(), "app.proof".into(), Some(code.clone()))));
+        for bad in ["", "a b c", "app --signer", "app --signer abcd", "app --signer=", "app --help",
+                    &format!("app --singer {code}"), &format!("app --signers {code}"), &format!("app --signer {code}0"),
+                    &format!("app --signer {code} --signer {code}")] {
+            assert!(a(bad).is_err(), "accepted: {bad}");
+        }
     }
 
     #[test]

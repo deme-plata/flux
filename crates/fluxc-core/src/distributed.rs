@@ -1,6 +1,10 @@
 // fluxc-core/distributed.rs — Phase 2 distributed build v2
 //
-// REAL distributed compilation across the fleet (Epsilon/Delta/Gamma/Beta + local).
+// REAL distributed compilation across build servers you name (FLUX_DIST_PEERS) + local.
+//
+// 2026-12-15: there are no built-in build servers any more. Delta, Gamma and Beta are gone, and Delta's SSH host key
+// changed on 2026-12-06, so whoever answers at that address is a stranger. The source sync below runs BEFORE the
+// toolchain check, so a stranger who accepted our key would have received the whole source tree.
 //
 // Why v1 didn't actually distribute: every node ran `cargo build -p <crate>` into
 // its OWN local target dir, so a crate built on node A was invisible to a dependent
@@ -35,13 +39,13 @@ struct Node {
     local: bool,
 }
 
-/// Default fleet (overridable via FLUX_DIST_PEERS="name=user@host,name=user@host").
-/// Local is always added implicitly.
-const DEFAULT_PEERS: &[(&str, &str)] = &[
-    ("delta", "root@5.79.79.158"),
-    ("gamma", "root@109.205.176.60"),
-    ("beta", "root@185.182.185.227"),
-];
+/// Built-in build servers: none, on purpose (see the header). Name your own with
+/// FLUX_DIST_PEERS="name=user@host,name=user@host". Local is always added implicitly.
+const DEFAULT_PEERS: &[(&str, &str)] = &[];
+
+/// Host-key rule for every ssh/rsync Flux runs: a server seen for the first time is remembered, a server whose key has
+/// CHANGED is refused. ("no" would carry on with key login after a changed key, and source code would go to a stranger.)
+pub(crate) const SSH_HOST_KEY_RULE: &str = "StrictHostKeyChecking=accept-new";
 
 pub fn distributed_build(config: &BuildConfig) {
     let t0 = Instant::now();
@@ -108,7 +112,11 @@ pub fn distributed_build(config: &BuildConfig) {
     // (that produced a cosmetic "epsilon unreachable" when the peer list named this host).
     let locals = local_ips();
     let mut reachable: Vec<(String, String)> = Vec::new();
-    for (name, host) in parse_peers() {
+    let peers = parse_peers();
+    if peers.is_empty() {
+        println!("  No build servers named (FLUX_DIST_PEERS is empty) — nothing is sent anywhere.");
+    }
+    for (name, host) in peers {
         let host_ip = host.rsplit('@').next().unwrap_or(&host).to_string();
         if locals.iter().any(|ip| ip == &host_ip) {
             continue; // skip self
@@ -378,7 +386,11 @@ fn dep_closure(ws: &flux_graph::WorkspaceGraph, package: &str) -> Option<HashSet
 
 /// Parse FLUX_DIST_PEERS env or fall back to DEFAULT_PEERS.
 fn parse_peers() -> Vec<(String, String)> {
-    if let Ok(spec) = std::env::var("FLUX_DIST_PEERS") {
+    peers_from(std::env::var("FLUX_DIST_PEERS").ok().as_deref())
+}
+
+fn peers_from(spec: Option<&str>) -> Vec<(String, String)> {
+    if let Some(spec) = spec {
         let v: Vec<(String, String)> = spec
             .split(',')
             .filter_map(|e| {
@@ -424,7 +436,7 @@ fn probe_remote(host: &str, root: &str) -> Result<String, String> {
         .args([
             "-o", "ConnectTimeout=10",
             "-o", "BatchMode=yes",
-            "-o", "StrictHostKeyChecking=no",
+            "-o", SSH_HOST_KEY_RULE,
             host,
             &format!("bash -lc {}", shell_quote(&cmd)),
         ])
@@ -446,7 +458,7 @@ fn ssh_run(host: &str, cmd: &str) -> Result<String, String> {
         .args([
             "-o", "ConnectTimeout=15",
             "-o", "BatchMode=yes",
-            "-o", "StrictHostKeyChecking=no",
+            "-o", SSH_HOST_KEY_RULE,
             host,
             &format!("bash -lc {}", shell_quote(cmd)),
         ])
@@ -478,14 +490,16 @@ fn local_build(root: &str, package: Option<&str>, release: bool) -> Result<(), (
 /// resume), and up to 3 attempts with backoff. Returns success. This is the fix
 /// for the `rsync error 255` that aborted distributed builds on large transfers.
 fn rsync(src: &str, dst: &str, extra: &[&str]) -> bool {
-    const SSH: &str = "ssh -o BatchMode=yes -o StrictHostKeyChecking=no \
-                       -o ConnectTimeout=20 -o ServerAliveInterval=15 \
-                       -o ServerAliveCountMax=8 -o TCPKeepAlive=yes";
+    let ssh = format!(
+        "ssh -o BatchMode=yes -o {SSH_HOST_KEY_RULE} \
+         -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+         -o ServerAliveCountMax=8 -o TCPKeepAlive=yes"
+    );
     for attempt in 0..3 {
         let mut c = Command::new("rsync");
         // No aggressive --timeout (that aborted big trees mid-stream); keepalive
         // handles dead links. --partial keeps progress across retries.
-        c.args(["-az", "--partial", "--append-verify", "-e", SSH]);
+        c.args(["-az", "--partial", "--append-verify", "-e", ssh.as_str()]);
         c.args(extra);
         c.args([src, dst]);
         if c.status().map(|s| s.success()).unwrap_or(false) {
@@ -591,6 +605,69 @@ fn find_workspace_root(start: &Path) -> Option<PathBuf> {
         cur = d.parent();
     }
     None
+}
+
+#[cfg(test)]
+mod build_server_tests {
+    use super::{peers_from, SSH_HOST_KEY_RULE};
+
+    #[test]
+    fn nobody_is_contacted_unless_named() {
+        assert!(peers_from(None).is_empty(), "Flux must not ship with built-in build servers");
+        assert!(peers_from(Some("")).is_empty());
+        assert!(peers_from(Some("delta")).is_empty(), "a bare name is not an address");
+    }
+
+    /// The whole of Flux, not only this file: no shipped line may name a server we no longer own. Comments and
+    /// `#[cfg(test)]` modules may (that is how this story is told). Found the hard way on 2026-12-15: after the build
+    /// servers were fixed here, the search, store and Moltbook tools still pointed at the same dead address.
+    #[test]
+    fn no_shipped_code_names_a_dead_server() {
+        fn walk(dir: &std::path::Path, bad: &mut Vec<String>, files: &mut usize) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().is_some_and(|n| n != "target" && n != "tests") { walk(&p, bad, files); }
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    *files += 1;
+                    let mut in_tests = false;
+                    for (n, line) in std::fs::read_to_string(&p).unwrap_or_default().lines().enumerate() {
+                        if line.trim() == "#[cfg(test)]" { in_tests = true; }
+                        let dead = ["5.79.79.158", "109.205.176.60", "185.182.185.227"].iter().any(|d| line.contains(d));
+                        if dead && !in_tests && !line.trim_start().starts_with("//") {
+                            bad.push(format!("{}:{}", p.display(), n + 1));
+                        }
+                        if line == "}" { in_tests = false; }
+                    }
+                }
+            }
+        }
+        let (mut bad, mut files) = (Vec::new(), 0);
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), &mut bad, &mut files);
+        assert!(files > 500, "read only {files} source files; is the path wrong?");
+        assert!(bad.is_empty(), "these lines name a server that is gone: {bad:#?}");
+    }
+
+    #[test]
+    fn named_servers_still_work() {
+        assert_eq!(
+            peers_from(Some("a=root@10.0.0.1, b=me@host2")),
+            vec![("a".into(), "root@10.0.0.1".into()), ("b".into(), "me@host2".into())]
+        );
+    }
+
+    #[test]
+    fn a_changed_server_key_is_refused_everywhere_in_this_crate() {
+        assert_eq!(SSH_HOST_KEY_RULE, "StrictHostKeyChecking=accept-new");
+        // Spelled in two halves so this test does not find itself.
+        let off = ["StrictHostKeyChecking", "=no"].concat();
+        for (file, src) in [
+            ("distributed.rs", include_str!("distributed.rs")),
+            ("deploy_check.rs", include_str!("deploy_check.rs")),
+        ] {
+            assert!(!src.contains(&off), "{file} switches server-key checking off");
+        }
+    }
 }
 
 #[cfg(test)]

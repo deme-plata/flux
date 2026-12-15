@@ -216,7 +216,7 @@ pub fn inspect_remote(host: &str, unit: &str) -> Result<UnitIdentity, String> {
     }
     let out = Command::new("ssh")
         .arg("-o").arg("BatchMode=yes")
-        .arg("-o").arg("StrictHostKeyChecking=no")
+        .arg("-o").arg(crate::distributed::SSH_HOST_KEY_RULE)
         .arg("-o").arg("ConnectTimeout=10")
         .arg(format!("root@{host}"))
         .arg(probe_script(unit))

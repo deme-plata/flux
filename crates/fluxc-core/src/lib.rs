@@ -11,6 +11,8 @@ pub mod combo_v2;
 pub mod stardust;
 pub mod magic;
 pub mod license;
+// the read-along: a build told in plain words, with pictures (part of Flux Certified)
+pub mod story;
 pub mod warm_bin_cache;
 pub mod ai_debug;
 pub use ::flux_net; // P1: extracted to its own flux-net crate; re-export keeps fluxc_core::flux_net::* stable
@@ -306,7 +308,7 @@ pub fn detect_and_build(config: &BuildConfig, extra: &[String]) {
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
     TOTAL_BUILD_TIME_MS.fetch_add(elapsed_ms, Ordering::Relaxed);
-    println!("  ⏱ Build time: {}ms", elapsed_ms);
+    if !story::spoke() { println!("  ⏱ Build time: {}ms", elapsed_ms); }
 
     // Real cache outcome for THIS build = delta of the wrapper's per-unit counters.
     // (Before: this read CACHE_HITS, which only the frontend path ever bumped, so every
@@ -450,12 +452,23 @@ pub fn run_cargo(cargo_cmd: &str, config: &BuildConfig, extra_args: &[String]) {
     // FIP-0003 phase 1: every build-family invocation leaves a TDG breadcrumb
     // (node + run stamp). Advisory — tdg swallows its own failures.
     let tdg_start = std::time::Instant::now();
-    let s = pulse_status(&mut cmd, &mut pulse_inv).expect("cargo");
+    let s = watched_status(&mut cmd, &mut pulse_inv, cargo_cmd, config.package.as_deref(), config.release, extra_args).expect("cargo");
     let wall_ms = tdg_start.elapsed().as_millis() as u64;
     tdg::record_invocation(cargo_cmd, config.package.as_deref(), config.release,
         s.success(), wall_ms);
-    pulse_end(&pulse_inv, cargo_cmd, config.package.as_deref(), config.release, s.success());
+    let pulse = pulse_end(&pulse_inv, cargo_cmd, config.package.as_deref(), config.release, s.success());
+    story::finish(pulse.as_ref(), cargo_cmd, config.package.as_deref(), config.release, s.success(), wall_ms);
     if !s.success() { process::exit(s.code().unwrap_or(1)); }
+}
+
+/// Run cargo: told as a story where a person is reading (story.rs), as it always was everywhere else.
+fn watched_status(cmd: &mut Command, pi: &mut PulseInvocation, what: &str, package: Option<&str>, release: bool, args: &[String])
+    -> std::io::Result<std::process::ExitStatus>
+{
+    match story::mode(what, args) {
+        story::Mode::Raw => pulse_status(cmd, pi),
+        m => story::run(cmd, pi, what, package, release, m),
+    }
 }
 
 /// Compile pulse, invocation side. Tags every rustc unit this cargo spawns
@@ -514,7 +527,7 @@ pub fn pulse_end(pi: &PulseInvocation, cmd: &str, package: Option<&str>, release
     };
     let p = pulse::finish_invocation_facts(&pi.inv, cmd, package, release, green, wall_ms, &facts)?;
     let worth_saying = p.units_compiled + p.units_failed > 0 || wall_ms >= 5000;
-    if worth_saying && env::var("FLUX_PULSE_QUIET").is_err() {
+    if worth_saying && env::var("FLUX_PULSE_QUIET").is_err() && !story::spoke() {
         eprintln!("  \u{23f1} {}", p.headline);
         if let Some(l) = p.levers.first() {
             eprintln!("    \u{21b3} lever: {}", l);
@@ -1501,10 +1514,12 @@ pub fn run_tests_multi(packages: &[String], extra: &[String]) {
     cmd.stdin(Stdio::null());
     let label = packages.join("+");
     let mut pi = pulse_begin(&mut cmd);
-    let status = pulse_status(&mut cmd, &mut pi).unwrap_or(std::process::ExitStatus::default());
-    pulse_end(&pi, "test", Some(&label), release, status.success());
+    let status = watched_status(&mut cmd, &mut pi, "test", Some(&label), release, extra).unwrap_or(std::process::ExitStatus::default());
+    let wall = pulse::now_ms().saturating_sub(pi.start_ms);
+    let pulse = pulse_end(&pi, "test", Some(&label), release, status.success());
+    story::finish(pulse.as_ref(), "test", Some(&label), release, status.success(), wall);
     if !status.success() {
-        eprintln!("Some tests failed");
+        if !story::spoke() { eprintln!("Some tests failed"); }
         process::exit(status.code().unwrap_or(1));
     }
 }
@@ -1527,10 +1542,12 @@ pub fn run_tests(package: Option<&str>, extra: &[String]) {
     apply_wrapper_env(&mut cmd);
     cmd.stdin(Stdio::null());
     let mut pi = pulse_begin(&mut cmd);
-    let status = pulse_status(&mut cmd, &mut pi).unwrap_or(std::process::ExitStatus::default());
-    pulse_end(&pi, "test", package, release, status.success());
+    let status = watched_status(&mut cmd, &mut pi, "test", package, release, extra).unwrap_or(std::process::ExitStatus::default());
+    let wall = pulse::now_ms().saturating_sub(pi.start_ms);
+    let pulse = pulse_end(&pi, "test", package, release, status.success());
+    story::finish(pulse.as_ref(), "test", package, release, status.success(), wall);
     if !status.success() {
-        eprintln!("Some tests failed");
+        if !story::spoke() { eprintln!("Some tests failed"); }
         process::exit(status.code().unwrap_or(1));
     }
 }
@@ -1604,6 +1621,15 @@ pub fn version() -> String {
         })
 }
 
+/// What `fluxc` says when you only type its name.
+pub fn print_welcome() {
+    println!("🌱 Flux builds your programs, and tells you how it's going.\n");
+    for (c, w) in [("build", "make the program"), ("test", "make it, and try everything out"), ("check", "a quick look for mistakes"),
+                   ("run", "make it and start it"), ("story", "how things have gone today"), ("draw", "pictures: your builds, your chain, your own numbers"),
+                   ("license", "your licence")] { println!("  fluxc {c:<9} {w}"); }
+    println!("\n  fluxc help all   every command there is");
+}
+
 pub fn print_usage() {
     let v = version();
     println!("{} ⚡\n", v);
@@ -1640,7 +1666,8 @@ pub fn print_usage() {
     println!("  fluxc setup | pilot | first-run   Native onboarding (replaces curl|bash)");
     println!("  fluxc self-update     Fetch latest prebuilt into ~/.flux/bin");
     println!("  fluxc license         Which edition is this (free / Certified)? Install or check a certificate");
-    println!("  fluxc panel           Open the Control Panel (an extra for Flux Certified)\n");
+    println!("  fluxc story [log|explain CODE|on|off]   The read-along: how builds went, in plain words");
+    println!("  fluxc draw [blocks|chain|pieces|…|-]    Pictures in the terminal\n");
     println!("Analysis & Optimization:");
     println!("  fluxc architect       Quantum Architecture Oracle — 6-dim blueprint");
     println!("  fluxc sigil-plan      SIGIL release plan — Cortex-optimized roadmap");

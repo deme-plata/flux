@@ -22,5 +22,5 @@ pub fn flux_sigil_cosmos_citizenship_ritual(agent_id: &str, peers_json: Option<&
 }
 
 pub fn flux_sigil_cosmos_beta_bridge_hint() -> String {
-    serde_json::json!({"beta_host":"185.182.185.227","quantum_cosmos_path":"/home/myuser/quantum-cosmos","bridge_json":"quantum_cosmos_results/sigilgraph_kappa_bridge.json"}).to_string()
+    serde_json::json!({"beta_host":null,"note":"Beta was switched off in July 2026","quantum_cosmos_path":"/home/myuser/quantum-cosmos","bridge_json":"quantum_cosmos_results/sigilgraph_kappa_bridge.json"}).to_string()
 }

@@ -534,7 +534,7 @@ fn sigil_node_deploy(a: &Value) -> String {
         );
     }
     let scp = Command::new("scp")
-        .arg("-o").arg("StrictHostKeyChecking=no")
+        .arg("-o").arg("StrictHostKeyChecking=accept-new")
         .arg(&bin)
         .arg(format!("root@{host}:/home/orobit/target-sigil/release/sigil-node.new"))
         .output();
@@ -557,7 +557,7 @@ fn sigil_node_deploy(a: &Value) -> String {
 /// every value interpolated into it — never pass raw MCP args through.
 fn run_ssh(host: &str, remote: &str, what: &str) -> String {
     let out = Command::new("ssh")
-        .arg("-o").arg("StrictHostKeyChecking=no")
+        .arg("-o").arg("StrictHostKeyChecking=accept-new")
         .arg("-o").arg("ConnectTimeout=10")
         .arg(format!("root@{host}"))
         .arg(remote)

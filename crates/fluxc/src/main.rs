@@ -634,47 +634,30 @@ fn main() {
             if !clean { std::process::exit(1); }
         }
         Some("verify-proof") => {
-            let artifact = subcommand_args.get(1).map(|s| s.as_str()).unwrap_or("");
-            let proof_path = subcommand_args.get(2).map(|s| s.as_str())
-                .map(String::from)
-                .unwrap_or_else(|| format!("{}.proof", artifact));
-            if artifact.is_empty() {
-                eprintln!("usage: fluxc verify-proof <artifact-path> [<proof-path>]");
-            } else {
-                match (std::fs::read(artifact), std::fs::read(&proof_path)) {
-                    (Ok(art_bytes), Ok(proof_bytes)) => {
-                        match fluxc_core::provenance::from_json_bytes(&proof_bytes) {
-                            Ok(proof) => match fluxc_core::provenance::verify(&art_bytes, &proof) {
-                                Ok(v) => {
-                                    let wallet_hex: String = v.agent_wallet.iter().map(|b| format!("{:02x}", b)).collect();
-                                    let art_hex: String = v.artifact_hash.iter().map(|b| format!("{:02x}", b)).collect();
-                                    let src_hex: String = v.source_hash.iter().map(|b| format!("{:02x}", b)).collect();
-                                    let hybrid = !proof.ed25519_sig.is_empty();
-                                    let signed = !proof.sqisign_sig.is_empty();
-                                    println!("✓ Verified provenance proof");
-                                    println!("  artifact:        {} ({} bytes)", artifact, art_bytes.len());
-                                    println!("  artifact BLAKE3: {}", art_hex);
-                                    println!("  source BLAKE3:   {}", src_hex);
-                                    println!("  agent wallet:    qnk{}", wallet_hex);
-                                    println!("  timestamp:       {}us", v.timestamp_us);
-                                    let sig_line = if hybrid {
-                                        "✓ require-both: SQIsign-L5 (292B) + Ed25519 (64B)"
-                                    } else if signed {
-                                        "✓ SQIsign-L5 (292B sig, 129B pubkey)"
-                                    } else {
-                                        "✗ (scaffold mode)"
-                                    };
-                                    println!("  signature:       {}", sig_line);
-                                    println!("  on-chain backed: {}", if v.on_chain_backed { "✓" } else { "✗ (no settle_tx)" });
-                                }
-                                Err(e) => { eprintln!("✗ Verification failed: {}", e); std::process::exit(1); }
-                            },
-                            Err(e) => { eprintln!("✗ Cannot parse proof: {}", e); std::process::exit(1); }
-                        }
-                    }
-                    (Err(e), _) => { eprintln!("Cannot read artifact: {}", e); std::process::exit(1); }
-                    (_, Err(e)) => { eprintln!("Cannot read proof: {}", e); std::process::exit(1); }
+            // fluxc verify-proof <file> [<proof>] [--signer <code>] — exit 0 accepted, 1 refused, 2 wrong usage
+            let (artifact, proof_path, signer) = match fluxc_core::provenance::parse_verify_args(&subcommand_args[1..]) {
+                Ok(x) => x,
+                Err(e) => {
+                    eprintln!("fluxc verify-proof: {e}");
+                    eprintln!("usage: fluxc verify-proof <artifact-path> [<proof-path>] [--signer <the maker's code>]");
+                    std::process::exit(2);
                 }
+            };
+            let read = |what: &str, p: &str| std::fs::read(p).unwrap_or_else(|e| {
+                eprintln!("Cannot read {what} {p}: {e}");
+                std::process::exit(1);
+            });
+            let (art_bytes, proof_bytes) = (read("artifact", &artifact), read("proof", &proof_path));
+            let proof = fluxc_core::provenance::from_json_bytes(&proof_bytes).unwrap_or_else(|e| {
+                eprintln!("✗ Cannot parse proof: {e}");
+                std::process::exit(1);
+            });
+            let (accepted, text) = fluxc_core::provenance::check_receipt(&artifact, &art_bytes, &proof, signer.as_deref());
+            if accepted {
+                print!("{text}");
+            } else {
+                eprint!("{text}");
+                std::process::exit(1);
             }
         }
         Some("disasm") => {
@@ -707,6 +690,8 @@ fn main() {
                     println!("    SQIsign-L5 pubkey: {} ({} bytes)", &spk_hex[..spk_hex.len().min(64)], spk.len());
                     println!("    Ed25519    pubkey: {} ({} bytes)", &epk_hex[..epk_hex.len().min(64)], epk.len());
                     println!("    keys stored in $FLUX_AGENT_KEY_PATH (default ~/.flux-agent-key.json)");
+                    println!("    your signer code:  {}", fluxc_core::provenance::signer_code(&spk, &epk));
+                    println!("    Publish that code where people already trust you. They check your files with: fluxc verify-proof <file> --signer <code>");
                 }
                 Err(e) => eprintln!("  agent-keygen failed: {}", e),
             }
@@ -758,6 +743,7 @@ fn main() {
                                         println!("  artifact: {} ({} bytes)", artifact, art_bytes.len());
                                         println!("  proof:    {} ({} bytes)", out, bytes.len());
                                         println!("  legs:     SQIsign-L5 ({}B) + Ed25519 ({}B) — require-both", proof.sqisign_sig.len(), proof.ed25519_sig.len());
+                                        println!("  signer:   {}", fluxc_core::provenance::signer_code(&spk, &epk));
                                     }
                                     Err(e) => { eprintln!("✗ write {}: {}", out, e); std::process::exit(1); }
                                 },
@@ -913,6 +899,10 @@ fn main() {
         Some("stardust") => cmd_stardust(&subcommand_args[1..]),
         Some("license") => std::process::exit(fluxc_core::license::cli(&subcommand_args[1..])),
         Some("panel") => std::process::exit(fluxc_core::license::cli_panel()),
+        Some("story") => std::process::exit(fluxc_core::story::cli(&subcommand_args[1..])),
+        Some("draw") => std::process::exit(fluxc_core::story::cli_draw(&subcommand_args[1..])),
+        Some("help") | Some("--help") | Some("-h") if subcommand_args.get(1).map(String::as_str) != Some("all") => fluxc_core::print_welcome(),
+        None => fluxc_core::print_welcome(),
         Some("magic") => cmd_magic(&subcommand_args[1..], &config),
         Some("tdg") => {
             match subcommand_args.get(1).map(|s| s.as_str()) {

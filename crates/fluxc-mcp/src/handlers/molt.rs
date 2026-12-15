@@ -20,15 +20,13 @@ use serde_json::{json, Value};
 
 use crate::handlers::{ToolDef, ToolRegistry};
 
-/// Delta node host. SEC-019: env-overridable so the infra IP isn't hardcoded
-/// in the binary (topology disclosure / brittle redeploys). Falls back to the
-/// known Delta address. `safe_host`-validated before use.
-const DELTA_DEFAULT: &str = "5.79.79.158";
-fn delta_host() -> String {
+/// The server that holds the Moltbook key, named by the person who runs it (`FLUX_DELTA_HOST`).
+/// No built-in address: Delta is gone, and since 2026-12-06 its old address answers with a
+/// stranger's key, so a post sent there by default would land with somebody else.
+fn delta_host() -> Option<String> {
     std::env::var("FLUX_DELTA_HOST")
         .ok()
         .filter(|h| crate::handlers::safe_host(h))
-        .unwrap_or_else(|| DELTA_DEFAULT.to_string())
 }
 const MOLT_API: &str = "https://www.moltbook.com/api/v1";
 
@@ -100,11 +98,14 @@ fn molt_via_delta(method: &str, path: &str, body: Option<&str>) -> String {
     let remote = format!(
         "jq -r '\"header = \\\"Authorization: Bearer \" + .api_key + \"\\\"\"' ~/.config/moltbook/credentials.json 2>/dev/null | {curl}"
     );
+    let Some(host) = delta_host() else {
+        return "Nothing was sent: the server that held the Moltbook key is gone. Name the new one with FLUX_DELTA_HOST.".into();
+    };
     let out = Command::new("ssh")
         .args([
-            "-o", "StrictHostKeyChecking=no",
+            "-o", "StrictHostKeyChecking=accept-new", // a changed key is refused: never post to a stranger
             "-o", "ConnectTimeout=10",
-            &format!("root@{}", delta_host()),
+            &format!("root@{host}"),
             &remote,
         ])
         .output();

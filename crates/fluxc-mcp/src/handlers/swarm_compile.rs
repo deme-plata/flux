@@ -10,11 +10,9 @@
 //!   flux_swarm_cortex     — Run Cortex optimization loop across fleet nodes
 //!   flux_swarm_status     — Fleet compile status (per-node build state)
 //!
-//! Fleet servers:
-//!   Delta   5.79.79.158       — primary build server
-//!   Epsilon 89.149.241.126    — secondary build + sigil node
-//!   Gamma   109.205.176.60    — tertiary build
-//!   Beta    185.182.185.227   — quantum cosmos bridge
+//! Fleet servers (2026-12-15): Epsilon 89.149.241.126 only. Delta, Gamma and Beta are gone; Delta's address now
+//! answers with a different server key, so it must never be handed source code. Other build servers are named by the
+//! person running the build, with FLUX_DIST_PEERS.
 
 use crate::handlers::{ToolDef, ToolRegistry};
 use serde_json::{json, Value};
@@ -25,17 +23,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 // ── Fleet node definitions ──
 
 const FLEET_NODES: &[(&str, &str, &str)] = &[
-    ("delta",   "root@5.79.79.158",       "/home/storage/deepseek-codewhale/flux"),
     ("epsilon", "root@89.149.241.126",    "/home/storage/deepseek-codewhale/flux"),
-    ("gamma",   "root@109.205.176.60",    "/home/storage/deepseek-codewhale/flux"),
-    ("beta",    "root@185.182.185.227",   "/home/storage/deepseek-codewhale/flux"),
 ];
 
 const SIGIL_FLEET: &[(&str, &str, &str)] = &[
     ("epsilon-sigil", "root@89.149.241.126",    "/home/storage/deepseek-codewhale/sigil"),
-    ("delta-sigil",   "root@5.79.79.158",       "/home/storage/deepseek-codewhale/sigil"),
-    ("gamma-sigil",   "root@109.205.176.60",    "/home/storage/deepseek-codewhale/sigil"),
-    ("beta-sigil",    "root@185.182.185.227",   "/home/storage/deepseek-codewhale/sigil"),
 ];
 
 // ── Register ──
@@ -44,13 +36,13 @@ pub fn register(registry: &mut ToolRegistry) {
     registry.register(
         ToolDef {
             name: "flux_swarm_compile",
-            description: "Distribute compilation across the P2P fleet (Delta, Epsilon, Gamma, Beta). Pushes a flux-rev snapshot, broadcasts compile request via P2P gossipsub, and collects per-node build results. Uses Cortex to optimize the build plan before distribution.",
+            description: "Distribute compilation across the build fleet (today: Epsilon only; name other build servers with FLUX_DIST_PEERS). Pushes a flux-rev snapshot, broadcasts compile request via P2P gossipsub, and collects per-node build results. Uses Cortex to optimize the build plan before distribution.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "package": {"type": "string", "description": "Package to compile (e.g. sigil-top, flux-p2p)"},
                     "workspace": {"type": "string", "description": "Workspace root (flux or sigil). Default: flux"},
-                    "nodes": {"type": "array", "items": {"type": "string"}, "description": "Target nodes. Default: all ['delta','epsilon','gamma','beta']"},
+                    "nodes": {"type": "array", "items": {"type": "string"}, "description": "Target nodes. Default: all known nodes (today ['epsilon'])"},
                     "release": {"type": "boolean", "description": "Release build. Default: true"},
                     "cortex_first": {"type": "boolean", "description": "Run Cortex optimization loop before distributing. Default: true"}
                 },
@@ -469,6 +461,21 @@ fn resolve_workspace(name: &str) -> PathBuf {
     match name {
         "sigil" => PathBuf::from("/home/storage/deepseek-codewhale/sigil"),
         _ => crate::handlers::ws(),
+    }
+}
+
+#[cfg(test)]
+mod fleet_tests {
+    use super::{FLEET_NODES, SIGIL_FLEET};
+
+    /// 2026-12-15: these three servers are gone and Delta's address has a new owner's key on it.
+    #[test]
+    fn the_dead_servers_are_not_build_servers() {
+        for (name, host, _) in FLEET_NODES.iter().chain(SIGIL_FLEET.iter()) {
+            for dead in ["5.79.79.158", "109.205.176.60", "185.182.185.227"] {
+                assert!(!host.contains(dead), "{name} points at {dead}");
+            }
+        }
     }
 }
 

@@ -479,6 +479,7 @@ pub struct PulseInvocation {
     pub inv: String,
     pub start_ms: u64,
     pub lock_busy: bool,
+    pub fresh_target: bool,
     pub waits: pulse::LockWaits,
 }
 
@@ -509,7 +510,7 @@ pub fn pulse_begin(cmd: &mut Command) -> PulseInvocation {
             tdg_sched::find_workspace_root(&cwd).unwrap_or(cwd).join("target")
         });
     let lock_busy = pulse::enabled() && pulse::cargo_lock_busy(&target);
-    PulseInvocation { inv, start_ms: pulse::now_ms(), lock_busy, waits: Default::default() }
+    PulseInvocation { inv, start_ms: pulse::now_ms(), lock_busy, fresh_target: !target.exists(), waits: Default::default() }
 }
 
 /// Judge, persist, print one line to stderr, fire `compile_pulse`.
@@ -524,13 +525,14 @@ pub fn pulse_end(pi: &PulseInvocation, cmd: &str, package: Option<&str>, release
         lock_wait_pkg_cache_ms: pi.waits.package_cache_ms,
         lock_added: None,
         tests_failed: pi.waits.tests_failed,
+        fresh_target: pi.fresh_target,
     };
     let p = pulse::finish_invocation_facts(&pi.inv, cmd, package, release, green, wall_ms, &facts)?;
     let worth_saying = p.units_compiled + p.units_failed > 0 || wall_ms >= 5000;
     if worth_saying && env::var("FLUX_PULSE_QUIET").is_err() && !story::spoke() {
         eprintln!("  \u{23f1} {}", p.headline);
         if let Some(l) = p.levers.first() {
-            eprintln!("    \u{21b3} lever: {}", l);
+            eprintln!("    \u{21b3} {}", l);
         }
     }
     pulse::dispatch(&p);
@@ -984,7 +986,7 @@ pub fn wrapper_mode(args: &[String]) {
         inv: std::env::var("FLUX_INVOCATION_ID").unwrap_or_default(),
         pkg: tdg_pkg.clone(),
         crate_name: tdg_crate.clone(),
-        kind: shape.kind.clone(),
+        kind: if pulse::is_cargo_unit(&rustc_args) { shape.kind.clone() } else { "probe".into() },
         mode: shape.mode.clone(),
         is_test: tdg_is_test,
         opt: shape.opt.clone(),
@@ -1000,6 +1002,7 @@ pub fn wrapper_mode(args: &[String]) {
         end_ms: pulse::now_ms(),
         dep_digest: pulse_dep_digest.clone(),
         src_digest: pulse_src_digest.clone(),
+        kept: None,
     };
 
     // Try a cache hit. apply_cached_outputs returns `true` only when every
@@ -1054,7 +1057,8 @@ pub fn wrapper_mode(args: &[String]) {
     let rustc_cpu = cpu1.saturating_sub(cpu0);
     match status {
         Ok(s) if s.success() => {
-            pulse::record_unit(&pulse_sample("compiled", rustc_wall, rustc_cpu, rss_kb));
+            let mut sample = pulse_sample("compiled", rustc_wall, rustc_cpu, rss_kb);
+            sample.kept = Some(false);
             // Successful build — capture outputs + store under the key for
             // future runs. The collect_outputs result includes paths to the
             // rmeta/rlib/dep-info files rustc just produced; store with the
@@ -1067,8 +1071,10 @@ pub fn wrapper_mode(args: &[String]) {
                 // blobs=false=121). Skip them: the unit recompiles cheaply and the index stays clean.
                 if !entry.source_hash.is_empty() && !entry.outputs.is_empty() {
                     flux_cache::store(&cache_key, &entry);
+                    sample.kept = Some(true);
                 }
             }
+            pulse::record_unit(&sample);
             tdg::spool_wrapper_unit(&cache_key, &tdg_crate, &tdg_pkg, tdg_is_test,
                 &tdg_deps, "green", tdg_t0.elapsed().as_millis() as u64);
         }

@@ -540,6 +540,9 @@ pub fn guard_words(g: &crate::magic::Guard) -> String {
     let why = g.refuse_reasons.first().or_else(|| g.warn_reasons.first()).map(String::as_str).unwrap_or("");
     if g.verdict == "refuse" {
         if g.effective_available_gb < g.floor_gb {
+            if !g.guarded {
+                return format!("🛑 Flux didn't start, because this computer is nearly out of memory: {:.1} GB is free, and Flux wants {:.1} GB before it begins.\n   Close a program or two and try again. To build anyway: FLUX_GUARD=warn fluxc build", g.effective_available_gb.max(0.0), g.floor_gb);
+            }
             return format!("🛑 Flux didn't start. This machine has {:.0} GB of free memory, and a build needs {:.0}. Starting now could push another program over.", g.effective_available_gb.max(0.0), g.floor_gb);
         }
         return "🛑 Flux didn't start, to keep the other programs on this machine safe.".into();

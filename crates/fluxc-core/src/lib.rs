@@ -420,8 +420,8 @@ pub fn apply_wrapper_env(cmd: &mut Command) {
 }
 
 pub fn run_cargo(cargo_cmd: &str, config: &BuildConfig, extra_args: &[String]) {
-    // The guard: no build on a box below the memory floor (12 GB; 20 GB for --release),
-    // or with the 40 GB root partition nearly full. CLI only — this fn already exits the
+    // The guard: no build on a computer below its memory floor (see magic::floor_from: strict where a
+    // node is installed, a tenth of the memory elsewhere). CLI only — this fn already exits the
     // process on a failed build, so it is never the MCP server. FLUX_GUARD=warn|0 bypasses.
     if magic::preflight_cli(config.release).is_some() {
         process::exit(3);

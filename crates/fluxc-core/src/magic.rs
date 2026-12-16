@@ -30,6 +30,11 @@
 //!   production chain produces a block every ~7 s; a 10 s build may legitimately see none).
 //! * More filesystems: free space is checked on the target dir, the flux cache and the temp dir
 //!   as WARNINGS (a full target fs fails the build, not a node); root stays a REFUSAL.
+//! * THE LIMIT FITS THE COMPUTER (2026-12-16). The rules above were measured on one server, and up to 0.46.1 they
+//!   applied everywhere: a laptop with 16 GB was refused its first build, and so was every Mac, because a Mac has no
+//!   /proc/meminfo to read. Now the server limits hold where a guarded service is INSTALLED (running or not: a node
+//!   that is being restarted still needs its memory). Everywhere else the limit is a tenth of the computer's
+//!   memory, and a measurement that cannot be taken does not stop anybody.
 //! * Overrides in use (FLUX_GUARD, FLUX_GUARD_MEM_GB, FLUX_GUARD_OOM, FLUX_GUARD_CGROUP) are
 //!   recorded in the result, so a bypass is visible, never silent.
 //!
@@ -44,8 +49,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+/// The limits of a computer that also runs a guarded service, as measured on a 62 GB server …
 pub const DEFAULT_FLOOR_GB: f64 = 12.0;
 pub const DEFAULT_RELEASE_FLOOR_GB: f64 = 20.0;
+/// … and never more than this share of a smaller one, so a node at home does not make building impossible.
+pub const GUARDED_SHARE: f64 = 0.20;
+pub const GUARDED_RELEASE_SHARE: f64 = 0.33;
+/// The limits of everybody else's computer: a share of its memory, up to a ceiling.
+pub const OWN_SHARE: f64 = 0.10;
+pub const OWN_RELEASE_SHARE: f64 = 0.15;
+pub const OWN_MAX_FLOOR_GB: f64 = 4.0;
+pub const OWN_MAX_RELEASE_FLOOR_GB: f64 = 6.0;
+/// In a container the services of the machine around it cannot be seen. A machine this large may be a server, so
+/// the server limits stay.
+pub const CONTAINER_SERVER_GB: f64 = 48.0;
 pub const ROOT_FLOOR_GB: f64 = 2.0;
 pub const TARGET_FS_WARN_GB: f64 = 5.0;
 pub const CACHE_FS_WARN_GB: f64 = 5.0;
@@ -95,6 +112,8 @@ pub struct GuardInputs {
     pub reserved_by_others_gb: f64,
     pub other_builds: usize,
     pub overrides: Vec<String>,
+    /// This computer also runs something a build must never push over (see `guarded_host`).
+    pub guarded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -127,6 +146,7 @@ pub struct Guard {
     /// Env overrides in effect (FLUX_GUARD=warn, FLUX_GUARD_MEM_GB=…, …) — visible, never silent.
     pub overrides: Vec<String>,
     pub oom_victim: bool,
+    pub guarded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -212,11 +232,42 @@ pub fn mode_from(v: Option<&str>) -> String {
 }
 pub fn mode() -> String { mode_from(std::env::var("FLUX_GUARD").ok().as_deref()) }
 
-pub fn floor_from(v: Option<&str>, release: bool) -> f64 {
+/// The free memory a build must find. A number the user gave wins; then the kind of computer decides.
+pub fn floor_from(v: Option<&str>, release: bool, guarded: bool, total_gb: f64) -> f64 {
     if let Some(f) = v.and_then(|s| s.trim().parse::<f64>().ok()) { return f; }
-    if release { DEFAULT_RELEASE_FLOOR_GB } else { DEFAULT_FLOOR_GB }
+    let (share, most) = match (guarded, release) {
+        (true, false) => (GUARDED_SHARE, DEFAULT_FLOOR_GB),
+        (true, true) => (GUARDED_RELEASE_SHARE, DEFAULT_RELEASE_FLOOR_GB),
+        (false, false) => (OWN_SHARE, OWN_MAX_FLOOR_GB),
+        (false, true) => (OWN_RELEASE_SHARE, OWN_MAX_RELEASE_FLOOR_GB),
+    };
+    if total_gb > 0.0 { (total_gb * share).min(most) } else { most }
 }
-pub fn floor_gb(release: bool) -> f64 { floor_from(std::env::var("FLUX_GUARD_MEM_GB").ok().as_deref(), release) }
+
+/// Does this computer also run something a build must never push over? Pure: `named` = the user named services in
+/// FLUX_GUARD_UNITS, `installed` = one of the two nodes is installed here.
+pub fn guarded_from(named: bool, installed: bool, in_container: bool, total_gb: f64) -> bool {
+    named || installed || (in_container && total_gb >= CONTAINER_SERVER_GB)
+}
+
+/// A service file is enough. Whether it runs this second does not matter: a node that is being restarted needs its
+/// memory back in a moment.
+pub fn service_installed(unit: &str) -> bool {
+    let file = if unit.contains('.') { unit.to_string() } else { format!("{unit}.service") };
+    ["/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"]
+        .iter().any(|d| std::fs::symlink_metadata(Path::new(d).join(&file)).is_ok())
+}
+
+pub fn guarded_host(total_gb: f64) -> bool {
+    let named = std::env::var("FLUX_GUARD_UNITS").map(|v| !units_from(Some(&v)).is_empty()).unwrap_or(false);
+    let in_container = ["/.dockerenv", "/run/.containerenv"].iter().any(|p| Path::new(p).exists());
+    guarded_from(named, DEFAULT_UNITS.iter().any(|u| service_installed(u)), in_container, total_gb)
+}
+
+/// What an uncontained build is assumed to use while another one asks: 8 GB, or a quarter of a smaller computer.
+pub fn reserve_for(guarded: bool, total_gb: f64) -> f64 {
+    if guarded || total_gb <= 0.0 { UNCONTAINED_RESERVE_GB } else { (total_gb * 0.25).min(UNCONTAINED_RESERVE_GB) }
+}
 
 pub fn parse_meminfo(s: &str) -> MemInfo {
     let mut m = MemInfo::default();
@@ -290,6 +341,7 @@ pub fn judge(inp: &GuardInputs) -> Guard {
         other_builds: inp.other_builds,
         overrides: inp.overrides.clone(),
         oom_victim: oom_victim_enabled(),
+        guarded: inp.guarded,
         telemetry_ok: inp.mem.map(|m| m.available_kb > 0).unwrap_or(false) && inp.root_free_gb.is_some(),
         ..Default::default()
     };
@@ -300,15 +352,23 @@ pub fn judge(inp: &GuardInputs) -> Guard {
         g.swap_total_gb = gb(m.swap_total_kb);
     }
     g.effective_available_gb = (g.mem_available_gb - inp.reserved_by_others_gb).max(0.0);
-    if !g.telemetry_ok {
+    if !g.telemetry_ok && !inp.guarded {
+        // somebody's own computer, and it does not say how much memory is free (a Mac, for one): build, as cargo would
+    } else if !g.telemetry_ok {
         g.refuse_reasons.push("telemetry unavailable (/proc/meminfo or statvfs(/) could not be read) — a failed measurement is not a healthy measurement".into());
     } else {
         if g.effective_available_gb < inp.floor_gb {
             let who = if inp.other_builds > 0 { format!(" after {} other guarded build(s) reserving {:.1} GB", inp.other_builds, inp.reserved_by_others_gb) } else { String::new() };
-            g.refuse_reasons.push(format!("MemAvailable {:.1} GB{who} < {:.0} GB floor ({}) — a build here can OOM the box and restart a production node (10-04, 10-17)",
-                g.effective_available_gb, inp.floor_gb, if inp.release { "release" } else { "build" }));
+            let kind = if inp.release { "release" } else { "build" };
+            g.refuse_reasons.push(if inp.guarded {
+                format!("MemAvailable {:.1} GB{who} < {:.0} GB floor ({kind}) — a build here can OOM the box and restart a production node (10-04, 10-17)", g.effective_available_gb, inp.floor_gb)
+            } else {
+                format!("{:.1} GB of memory is free{who}, and Flux wants {:.1} GB here before it starts a {}", g.effective_available_gb, inp.floor_gb, if inp.release { "release build" } else { "build" })
+            });
         }
-        if let Some(r) = inp.root_free_gb { if r < ROOT_FLOOR_GB {
+        if let Some(r) = inp.root_free_gb { if r < ROOT_FLOOR_GB && !inp.guarded {
+            g.warn_reasons.push(format!("the system disk has {r:.1} GB free — the build may fail for space"));
+        } else if r < ROOT_FLOOR_GB {
             g.refuse_reasons.push(format!("root disk {:.1} GB free < {:.0} GB — /tmp and /root are the 40 GB root partition that has hit 0 B three times", r, ROOT_FLOOR_GB));
         } }
     }
@@ -316,10 +376,10 @@ pub fn judge(inp: &GuardInputs) -> Guard {
     if let Some(c) = inp.cache_free_gb { if c < CACHE_FS_WARN_GB { g.warn_reasons.push(format!("flux cache filesystem {c:.1} GB free < {CACHE_FS_WARN_GB:.0} GB")); } }
     if let Some(t) = inp.tmp_free_gb { if !inp.tmp_is_root && t < TMP_FS_WARN_GB { g.warn_reasons.push(format!("temp dir filesystem {t:.1} GB free < {TMP_FS_WARN_GB:.0} GB")); } }
     if let Some(io) = inp.io_full_avg10 { if io > IO_FULL_WARN_PCT {
-        g.warn_reasons.push(format!("IO pressure full avg10 {io:.1} % > {IO_FULL_WARN_PCT:.0} % — the RAID-0 is saturated; q-api-server hung 30 s and restarted at 70 % (10-18)"));
+        g.warn_reasons.push(format!("IO pressure full avg10 {io:.1} % > {IO_FULL_WARN_PCT:.0} % — {}", if inp.guarded { "the RAID-0 is saturated; q-api-server hung 30 s and restarted at 70 % (10-18)" } else { "the disk is busy" }));
     } }
     if g.swap_total_gb > 0.0 && g.swap_free_gb < SWAP_WARN_GB {
-        g.warn_reasons.push(format!("swap nearly full ({:.1} of {:.1} GB free) — the next squeeze livelocks (10-22)", g.swap_free_gb, g.swap_total_gb));
+        g.warn_reasons.push(format!("swap nearly full ({:.1} of {:.1} GB free){}", g.swap_free_gb, g.swap_total_gb, if inp.guarded { " — the next squeeze livelocks (10-22)" } else { "" }));
     }
     if let Some(l) = inp.load1 { if inp.ncpu > 0 && l > 2.0 * inp.ncpu as f64 {
         g.warn_reasons.push(format!("load {l:.0} > 2× {} cpus — wall clock here measures the queue, not the code", inp.ncpu));
@@ -342,6 +402,8 @@ pub fn inputs(release: bool) -> GuardInputs {
     let tgt = target_dir();
     let tmp = tmp_dir();
     let (reserved, others) = reserved_by_others();
+    let total_gb = mem.map(|m| gb(m.total_kb)).unwrap_or(0.0);
+    let guarded = guarded_host(total_gb);
     GuardInputs {
         mem,
         root_free_gb: root_free_gb(),
@@ -354,7 +416,8 @@ pub fn inputs(release: bool) -> GuardInputs {
         ncpu: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
         release,
         mode: mode(),
-        floor_gb: floor_gb(release),
+        floor_gb: floor_from(std::env::var("FLUX_GUARD_MEM_GB").ok().as_deref(), release, guarded, total_gb),
+        guarded,
         reserved_by_others_gb: reserved,
         other_builds: others,
         overrides: overrides_in_effect(&|k| std::env::var(k).ok()),
@@ -391,7 +454,7 @@ pub fn mark_oom_victim(cmd: &mut Command) {
 }
 
 pub fn guard_line(g: &Guard) -> String {
-    let mut parts = vec![format!("available {:.1} GB (floor {:.0})", g.mem_available_gb, g.floor_gb)];
+    let mut parts = vec![format!("available {:.1} GB (floor {})", g.mem_available_gb, if g.guarded { format!("{:.0}", g.floor_gb) } else { format!("{:.1}", g.floor_gb) })];
     if g.other_builds > 0 { parts.push(format!("− {:.1} GB reserved by {} other build(s) = {:.1}", g.reserved_by_others_gb, g.other_builds, g.effective_available_gb)); }
     if let Some(r) = g.root_free_gb { parts.push(format!("root {r:.1} GB")); }
     if let Some(t) = g.target_free_gb { parts.push(format!("target fs {t:.0} GB")); }
@@ -409,7 +472,8 @@ pub fn render_guard(g: &Guard) -> String {
     for r in &g.refuse_reasons { s.push_str(&format!("\n    ✗ {r}")); }
     for r in &g.warn_reasons { s.push_str(&format!("\n    ⚠ {r}")); }
     if g.verdict == "refuse" {
-        s.push_str("\n    → not building. FLUX_GUARD=warn to build anyway (say so to the operator), FLUX_GUARD_MEM_GB=<n> to move the floor.");
+        s.push_str(if g.guarded { "\n    → not building. FLUX_GUARD=warn to build anyway (say so to the operator), FLUX_GUARD_MEM_GB=<n> to move the floor." }
+            else { "\n    → not building. Close a program or two and try again. FLUX_GUARD=warn builds anyway, FLUX_GUARD_MEM_GB=<n> moves the limit." });
     }
     s
 }
@@ -421,7 +485,7 @@ pub fn preflight_cli(release: bool) -> Option<Guard> {
     let plain = crate::story::speaking();
     if g.verdict == "refuse" {
         if plain { eprintln!("{}", crate::story::guard_words(&g)); }
-        eprintln!("{}", render_guard(&g));
+        if !plain || g.guarded { eprintln!("{}", render_guard(&g)); }
         return Some(g);
     }
     if g.verdict == "warn" && std::env::var("FLUX_PULSE_QUIET").is_err() {
@@ -716,7 +780,7 @@ pub fn cast(package: &str, release: bool, with_dust: bool, contain: Option<bool>
         return r;
     }
     let plan = if contain_wanted(contain) { Some(contain_plan(&r.guard)) } else { None };
-    let reg = register_build(plan.as_ref().map(|c| c.max_gb).unwrap_or(UNCONTAINED_RESERVE_GB), package);
+    let reg = register_build(plan.as_ref().map(|c| c.max_gb).unwrap_or_else(|| reserve_for(r.guard.guarded, r.guard.mem_total_gb)), package);
     r.contained = plan.clone();
     r.receipt_before = receipt();
     r.receipt_problems = receipt_problems(&r.receipt_before);
@@ -830,8 +894,67 @@ mod tests {
         GuardInputs {
             mem: Some(parse_meminfo(MEMINFO)), root_free_gb: Some(3.8), target_free_gb: Some(50.0), cache_free_gb: Some(50.0), tmp_free_gb: Some(3.8), tmp_is_root: true,
             io_full_avg10: Some(9.2), load1: Some(21.0), ncpu: 24, release, mode: "refuse".into(), floor_gb: if release { DEFAULT_RELEASE_FLOOR_GB } else { DEFAULT_FLOOR_GB },
-            reserved_by_others_gb: 0.0, other_builds: 0, overrides: vec![],
+            reserved_by_others_gb: 0.0, other_builds: 0, overrides: vec![], guarded: true,
         }
+    }
+
+    const GIB: u64 = 1024 * 1024;
+    /// Somebody's own computer with `total` GB, of which `free` is available.
+    fn own(total: f64, free: f64, release: bool) -> GuardInputs {
+        let kb = |g: f64| (g * GIB as f64) as u64;
+        GuardInputs {
+            mem: Some(MemInfo { available_kb: kb(free), total_kb: kb(total), swap_free_kb: 0, swap_total_kb: 0 }), root_free_gb: Some(80.0), ncpu: 8, release, mode: "refuse".into(),
+            floor_gb: floor_from(None, release, false, total), ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_ordinary_computer_may_build() {
+        // total, free: laptops with a browser open, a small rented server, a workstation that is busy
+        for (total, free) in [(8.0, 2.5), (16.0, 5.0), (16.0, 2.6), (32.0, 9.0), (2.0, 0.9), (1.0, 0.5), (64.0, 11.0)] {
+            for release in [false, true] {
+                let g = judge(&own(total, free, release));
+                assert_eq!(g.verdict, "ok", "{total} GB with {free} free, release {release}: {g:?}");
+            }
+        }
+        // the same laptop under the limits of 0.46.1: refused, which is the fault this repairs
+        let mut old = own(16.0, 5.0, false); old.floor_gb = DEFAULT_FLOOR_GB;
+        assert_eq!(judge(&old).verdict, "refuse");
+    }
+
+    #[test]
+    fn an_ordinary_computer_that_is_really_full_is_told_so_in_plain_words() {
+        let g = judge(&own(16.0, 1.0, false));
+        assert_eq!(g.verdict, "refuse");
+        let said = format!("{}\n{}", render_guard(&g), crate::story::guard_words(&g));
+        assert!(said.contains("1.0 GB") && said.contains("1.6 GB") && said.contains("FLUX_GUARD=warn"), "{said}");
+        for ours in ["production", "node", "RAID", "q-api-server", "operator", "10-04", "partition"] { assert!(!said.contains(ours), "a stranger reads about {ours}: {said}"); }
+        let mut busy = own(16.0, 8.0, false); busy.io_full_avg10 = Some(50.0); busy.root_free_gb = Some(1.0);
+        busy.mem = Some(MemInfo { swap_total_kb: 4 * GIB, swap_free_kb: 0, ..busy.mem.unwrap() });
+        let b = judge(&busy); assert_eq!((b.verdict.as_str(), b.warn_reasons.len()), ("warn", 3), "{b:?}");
+        let said = render_guard(&b);
+        for ours in ["RAID", "q-api-server", "partition", "livelock"] { assert!(!said.contains(ours), "{said}"); }
+    }
+
+    #[test]
+    fn a_computer_that_cannot_say_how_much_is_free_still_builds() {
+        let mut mac = own(16.0, 5.0, false); mac.mem = None; mac.floor_gb = floor_from(None, false, false, 0.0);
+        let g = judge(&mac);
+        assert!(!g.telemetry_ok); assert_eq!(g.verdict, "ok", "{g:?}");
+        mac.guarded = true; assert_eq!(judge(&mac).verdict, "refuse", "where a node is installed, not knowing is a reason to stop");
+    }
+
+    #[test]
+    fn the_server_keeps_its_limits() {
+        let server = gb(65_569_296);                                   // MemTotal of the server the limits were measured on
+        assert_eq!((floor_from(None, false, true, server), floor_from(None, true, true, server)), (12.0, 20.0));
+        assert_eq!((floor_from(None, false, true, 0.0), floor_from(None, true, true, 0.0)), (12.0, 20.0), "unknown size: the strict limit");
+        assert!((floor_from(None, false, true, 16.0) - 3.2).abs() < 1e-9, "a node at home on 16 GB");
+        assert!(guarded_from(false, true, false, 16.0), "installed is enough"); assert!(guarded_from(true, false, false, 16.0), "the user named a service");
+        assert!(guarded_from(false, false, true, server), "a container on a big machine"); assert!(!guarded_from(false, false, true, 16.0));
+        assert!(!guarded_from(false, false, false, 128.0), "a big workstation is still somebody's own");
+        assert!(!service_installed("no-such-service-in-any-world"));
+        assert_eq!((reserve_for(true, 62.0), reserve_for(false, 16.0), reserve_for(false, 64.0)), (8.0, 4.0, 8.0));
     }
 
     #[test]
@@ -891,7 +1014,7 @@ mod tests {
     #[test]
     fn guard_mode_floor_and_overrides_parse_without_env() {
         assert_eq!(mode_from(Some("warn")), "warn"); assert_eq!(mode_from(Some("0")), "off"); assert_eq!(mode_from(None), "refuse");
-        assert_eq!(floor_from(Some("0.5"), true), 0.5); assert_eq!(floor_from(None, true), DEFAULT_RELEASE_FLOOR_GB);
+        assert_eq!(floor_from(Some("0.5"), true, true, 62.0), 0.5); assert_eq!(floor_from(None, true, true, 62.0), DEFAULT_RELEASE_FLOOR_GB);
         let mut inp = base(false); inp.mem = Some(MemInfo { available_kb: 1024 * 1024, total_kb: 2, swap_free_kb: 0, swap_total_kb: 0 }); inp.mode = "warn".into();
         let w = judge(&inp); assert_eq!(w.verdict, "warn"); assert_eq!(w.refuse_reasons.len(), 1);
         inp.mode = "off".into(); assert_eq!(judge(&inp).verdict, "ok");
@@ -954,7 +1077,7 @@ mod tests {
         assert_eq!(block_device_for(Path::new("/home/orobit/x"), mounts).as_deref(), Some("/dev/sda1"));
         assert_eq!(block_device_for(Path::new("/var/lib"), mounts).as_deref(), Some("/dev/nvme0n1p3"));
         assert_eq!(block_device_for(Path::new("/tmp/x"), mounts).as_deref(), Some("/dev/nvme0n1p3"), "tmpfs is skipped, root wins");
-        let g = Guard { effective_available_gb: 21.0, floor_gb: 12.0, ..Default::default() };
+        let g = Guard { effective_available_gb: 21.0, floor_gb: 12.0, guarded: true, ..Default::default() };
         let c = contain_plan(&g);
         assert_eq!(c.max_gb, 9.0);
         assert_eq!(c.launcher[0], "systemd-run"); assert!(c.launcher.contains(&"OOMPolicy=kill".to_string()));

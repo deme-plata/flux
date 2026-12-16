@@ -1,5 +1,21 @@
 # Flux Foundation — Commit Log & Changelog
 
+## v0.46.2 — The memory limit fits your computer (2026-12-16)
+
+`fluxc self-update`
+
+- **Flux builds on ordinary laptops again.** Since 0.43 every build needed 12 GB of free memory, and a release build
+  20 GB. Those numbers were measured on our own server, which also runs two nodes, and they were wrong for everybody
+  else: a laptop with 16 GB was refused its very first build. Now a tenth of the computer's memory is enough (15 percent for a
+  release build, at most 4 and 6 GB). If there really is too little, Flux says so in plain words and tells you how to go on.
+- **Flux builds on a Mac.** A Mac does not answer the question the way Linux does, and no answer counted as a reason to stop,
+  so every build was refused. Now it simply builds. Tried on a machine that gives no figures, not yet on a real Mac.
+- **A server keeps its strict limit** where one of our nodes is installed (running or not), where you name services in
+  `FLUX_GUARD_UNITS`, and in a container on a machine with 48 GB or more, because the services around it cannot be seen.
+- `FLUX_GUARD_MEM_GB`, `FLUX_GUARD=warn` and `FLUX_GUARD=0` work as before, and win over all of this.
+
+Not in this release: the uncommitted work other lanes keep in the shared tree.
+
 ## v0.46.1 — Two repairs: who signed this, and where your source goes (2026-12-15)
 
 Please update: `fluxc self-update`.

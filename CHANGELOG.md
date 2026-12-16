@@ -1,5 +1,22 @@
 # Flux Foundation — Commit Log & Changelog
 
+## v0.46.3 — The hints after a build tell the truth (2026-12-16)
+
+`fluxc self-update`
+
+- **Flux no longer blames you for what it does itself.** After a clean, Flux brings libraries back from memory and makes
+  finished programs again, because it never stores those. The hint below the build called that a problem with your
+  settings. Now it says what happened: "33 pieces from memory, 8 built", and why the 8 were made again.
+- **A rebuild that follows your own edit is not called a mystery.** When you change one crate, the crates that use it are
+  built again. Flux said nothing had changed. Now it stays quiet, or tells you how far the edit reached.
+- **The first build in a folder gets no advice about "one change".** Nobody had changed anything.
+- If nothing was edited and pieces are built again anyway, Flux still says so, with the usual reasons. After a clean it says
+  instead that Flux should have remembered them, and how to see what it missed.
+
+Only the words after a build changed. What is built, stored and restored is the same as in 0.46.2.
+
+Not in this release: the uncommitted work other lanes keep in the shared tree.
+
 ## v0.46.2 — The memory limit fits your computer (2026-12-16)
 
 `fluxc self-update`

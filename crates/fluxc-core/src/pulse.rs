@@ -149,9 +149,30 @@ pub struct UnitSample {
     pub dep_digest: String,
     #[serde(default)]
     pub src_digest: String,
+    /// Did the cache keep what this compile produced? `Some(false)` for finished
+    /// programs, build scripts, test programs and proc-macros: they leave no library
+    /// behind, so a clean target dir always makes them again. `None` = not recorded.
+    #[serde(default)]
+    pub kept: Option<bool>,
 }
 
 impl UnitSample {
+    /// A build script's question to the compiler, not a piece of the project: its source and even
+    /// its name differ from one question to the next, so it must never look like somebody's edit.
+    pub fn is_probe(&self) -> bool {
+        self.kind == "probe" || self.crate_name == "?"
+    }
+
+    /// Made again after every clean BY DESIGN: the cache keeps libraries, and this is not one.
+    /// A library that was not kept is a cache problem, never this.
+    pub fn never_kept(&self) -> bool {
+        match self.kept {
+            Some(kept) => !kept && (self.is_test || !matches!(self.kind.as_str(), "lib" | "rlib")),
+            // a wrapper from before 0.46.3 does not say; these shapes leave no library behind
+            None => self.mode == "build" && (self.is_test || matches!(self.kind.as_str(), "bin" | "proc-macro")),
+        }
+    }
+
     /// Stable identity of "the same work" across content changes.
     pub fn key(&self) -> String {
         format!(
@@ -189,6 +210,12 @@ pub struct RustcShape {
     pub opt: String,
     pub target: String,
     pub feat: String,
+}
+
+/// Cargo gives every unit it builds a `-C metadata=…`. A build script that asks the compiler a
+/// question ("does this toolchain know feature X?", autocfg and proc-macro2 do it) does not.
+pub fn is_cargo_unit(args: &[String]) -> bool {
+    args.iter().any(|a| a.starts_with("metadata=") || a.starts_with("-Cmetadata="))
 }
 
 pub fn shape_from_args(args: &[String]) -> RustcShape {
@@ -683,7 +710,7 @@ pub struct UnitCost {
     #[serde(default)]
     pub src_bytes: u64,
     /// Why it rebuilt: "dep" (a dependency's content changed), "self" (own
-    /// source changed), "same" (neither — fingerprint churn), "first", "".
+    /// source changed), "same" (neither), "first", "".
     #[serde(default)]
     pub cause: String,
     /// Typical cost of the OTHER class, when known — e.g. what an own-source
@@ -708,12 +735,25 @@ pub struct Pulse {
     /// rustc runs that failed inside a green build: build-script probes.
     #[serde(default)]
     pub probe_failures: usize,
-    /// Units recompiled with byte-identical dependencies AND source — cargo
-    /// thought them dirty for no content reason (env/wrapper/fingerprint churn).
+    /// Units recompiled in a build where NO Rust source changed anywhere, although the
+    /// cache could have kept them — the settings changed, or the cache failed.
     #[serde(default)]
     pub churn_units: usize,
     #[serde(default)]
     pub churn_cpu_ms: u64,
+    /// The same, for units the cache never keeps (programs, build scripts, tests,
+    /// proc-macros). After a clean target dir this is normal and nobody's fault.
+    #[serde(default)]
+    pub remade_units: usize,
+    #[serde(default)]
+    pub remade_cpu_ms: u64,
+    /// The target dir did not exist when this build began.
+    #[serde(default)]
+    pub fresh_target: bool,
+    /// Some unit's own Rust source changed since it was last built here: whatever else was
+    /// rebuilt in the same breath followed from that edit.
+    #[serde(default)]
+    pub edited: bool,
     /// Local units rebuilt only because a dependency changed, and their cost.
     #[serde(default)]
     pub upstream_rebuilds: Vec<UnitCost>,
@@ -848,6 +888,8 @@ pub struct InvocationFacts {
     pub lock_added: Option<BTreeSet<String>>,
     /// Red invocation because a TEST failed, not the build.
     pub tests_failed: bool,
+    /// The target dir did not exist when cargo started (first build, or a clean).
+    pub fresh_target: bool,
 }
 
 pub fn judge_full(
@@ -874,6 +916,7 @@ pub fn judge_facts(
         lock_busy_at_start: facts.lock_busy_at_start,
         lock_wait_build_dir_ms: facts.lock_wait_build_dir_ms,
         lock_wait_pkg_cache_ms: facts.lock_wait_pkg_cache_ms,
+        fresh_target: facts.fresh_target,
         inv: inv.into(),
         ts: now_unix(),
         cmd: cmd.into(),
@@ -886,7 +929,20 @@ pub fn judge_facts(
     };
     let mut judged = 0usize;
     let mut all: Vec<UnitCost> = Vec::new();
+    // Ask this of the whole build before judging any one unit. A path dependency keeps its file
+    // name when its source changes, so a crate rebuilt BECAUSE of an edit below it looks "same"
+    // on its own (ripgrep, 2026-12-16: one edit, and five dependents were called churn).
+    let why: Vec<&str> = units.iter().filter(|u| u.outcome == "compiled" && !u.is_probe())
+        .map(|u| trigger_of(base.units.get(&u.key()).and_then(|v| v.last()), &u.dep_digest, &u.src_digest)).collect();
+    p.edited = why.contains(&"self");
+    let nothing_new = !why.iter().any(|w| matches!(*w, "self" | "first" | ""));
     for u in units {
+        if u.is_probe() {
+            if u.outcome == "failed" {
+                p.probe_failures += 1;
+            }
+            continue;
+        }
         match u.outcome.as_str() {
             "restored" => {
                 p.units_restored += 1;
@@ -924,9 +980,14 @@ pub fn judge_facts(
             "self" => base.median_cpu_class(&key, "dep").map(|x| x.0).unwrap_or(0),
             _ => 0,
         };
-        if cause == "same" && u.outcome == "compiled" {
-            p.churn_units += 1;
-            p.churn_cpu_ms += u.cpu_ms;
+        if nothing_new && u.outcome == "compiled" {
+            if u.never_kept() {
+                p.remade_units += 1;
+                p.remade_cpu_ms += u.cpu_ms;
+            } else {
+                p.churn_units += 1;
+                p.churn_cpu_ms += u.cpu_ms;
+            }
         }
         let src_delta = match base.last_src(&key) {
             Some(prev) if u.src_bytes > 0 => u.src_bytes as i64 - prev as i64,
@@ -1088,6 +1149,23 @@ pub fn levers(p: &Pulse) -> Vec<String> {
             ));
         }
     }
+    // Two different stories behind "nothing changed, yet it was built again". In a clean
+    // target dir cargo had no old fingerprint to distrust, so it cannot be the user's settings:
+    // a library that comes back uncached is OUR miss. In an existing one it is the settings.
+    let again = p.churn_units + p.remade_units;
+    if p.fresh_target && p.churn_units >= 3 {
+        v.push(format!(
+            "{} libraries ({} CPU) were built again although nothing in them changed, and Flux should have remembered them — FLUX_CACHE_TRACE=1 in front of the same command shows what it missed",
+            p.churn_units,
+            fmt_ms(p.churn_cpu_ms)
+        ));
+    } else if !p.fresh_target && again >= 3 {
+        v.push(format!(
+            "{} pieces ({} CPU) were built again although no Rust source changed — usual reasons: plain cargo in the same folder, other features or RUSTFLAGS, or a changed file that is not Rust (cargo calls it fingerprint churn)",
+            again,
+            fmt_ms(p.churn_cpu_ms + p.remade_cpu_ms)
+        ));
+    }
     if let Some(u) = p.upstream_rebuilds.first() {
         if u.cpu_ms >= 30_000 {
             let own = if u.other_class_ms > 0 { format!(" (an edit inside it costs ~{})", fmt_ms(u.other_class_ms)) } else { String::new() };
@@ -1099,26 +1177,30 @@ pub fn levers(p: &Pulse) -> Vec<String> {
             ));
         }
     }
-    if p.churn_units >= 3 {
-        v.push(format!(
-            "{} unit(s) ({} CPU) recompiled with byte-identical dependencies and source — cargo fingerprint churn: raw cargo, a different RUSTC_WRAPPER/env, or features flipping in this target dir",
-            p.churn_units,
-            fmt_ms(p.churn_cpu_ms)
-        ));
-    }
     if p.verdict == "idle" && p.wall_ms >= 5000 && !p.lock_busy_at_start && p.lock_wait_build_dir_ms + p.lock_wait_pkg_cache_ms == 0 {
         v.push("a no-op build should take ~1 s — slow no-ops mean fingerprint churn (env/wrapper/features flipping between invocations) or a huge target dir; compare `fluxc pulse` across two identical runs".into());
     }
-    if let Some(t) = p.local_rebuilt.first() {
-        if p.local_rebuilt.len() >= 8 && p.units_compiled > 0 {
-            v.push(format!(
-                "{} local crates rebuilt for one change — run `fluxc pulse blast <crate>` on what you edited; a crate many others depend on is the expensive place to change (heaviest here: {})",
-                p.local_rebuilt.len(),
-                t.unit
-            ));
-        }
+    // Only after a real edit: a first build, or one after a clean, rebuilds everything for no change at all.
+    let followed: Vec<&UnitCost> = p.local_rebuilt.iter().filter(|c| c.cause != "first").collect();
+    if p.edited && followed.len() >= 8 {
+        v.push(format!(
+            "{} local crates rebuilt for one change — run `fluxc pulse blast <crate>` on what you edited; a crate many others depend on is the expensive place to change (heaviest here: {})",
+            followed.len(),
+            followed[0].unit
+        ));
+    }
+    // Nothing to improve, but worth a sentence: why a build after a clean still builds something.
+    if v.is_empty() && p.fresh_target && p.remade_units > 0 && p.units_restored > 0 && p.remade_units == p.units_compiled {
+        v.push(match p.remade_units {
+            1 => "the 1 piece built again is a program: Flux remembers libraries, not finished programs, so it is made anew after every clean".into(),
+            n => format!("the {} pieces built again are programs and their helpers: Flux remembers libraries, not finished programs, so these are made anew after every clean", n),
+        });
     }
     v
+}
+
+fn pieces(n: usize) -> String {
+    if n == 1 { "1 piece".into() } else { format!("{} pieces", n) }
 }
 
 fn headline(p: &Pulse) -> String {
@@ -1141,10 +1223,10 @@ fn headline(p: &Pulse) -> String {
         ),
         "idle" => format!("◌ idle — {} unit(s) restored from cache, nothing compiled", p.units_restored),
         "learning" => format!(
-            "◔ learning — {} unit(s), {} CPU; {:.0}% had a baseline (needs {} prior builds per unit)",
-            p.units_compiled,
+            "◔ getting to know this project — {}{} built ({} CPU); Flux compares speed once it has built a piece {} times",
+            if p.units_restored > 0 { format!("{} from memory, ", pieces(p.units_restored)) } else { String::new() },
+            if p.units_restored > 0 { p.units_compiled.to_string() } else { pieces(p.units_compiled) },
             fmt_ms(p.cpu_ms_total),
-            p.coverage * 100.0,
             MIN_SAMPLES
         ),
         v => {
@@ -1449,7 +1531,7 @@ pub fn finish_invocation_facts(inv: &str, cmd: &str, package: Option<&str>, rele
             facts.lock_added = lock_added_vs_head(&std::env::current_dir().unwrap_or_default());
         }
         let pulse = judge_facts(&units, &base, (inv, cmd, package.unwrap_or("<workspace>"), release, green, wall_ms), &facts);
-        for u in &units {
+        for u in units.iter().filter(|u| !u.is_probe()) {
             base.fold(u);
         }
         if !units.is_empty() {
@@ -2443,6 +2525,73 @@ mod tests {
         let p = judge(&units, &b, ("i", "build", "x", false, true, 3000));
         assert_eq!(p.churn_units, 3);
         assert!(p.levers.iter().any(|l| l.contains("fingerprint churn")), "{:?}", p.levers);
+        // The same three in a folder that did not exist: no old fingerprint, so not the user's settings.
+        let clean = InvocationFacts { fresh_target: true, ..Default::default() };
+        let p = judge_facts(&units, &b, ("i", "build", "x", false, true, 3000), &clean);
+        assert!(p.levers.iter().any(|l| l.contains("should have remembered")), "{:?}", p.levers);
+        assert!(!p.levers.iter().any(|l| l.contains("churn")), "{:?}", p.levers);
+    }
+
+    /// ripgrep on a stranger's clean machine, 2026-12-16: 33 libraries came from memory, `rg` and
+    /// seven build scripts were made again, and the hint blamed the user's settings for it.
+    #[test]
+    fn programs_made_again_after_a_clean_are_explained_not_blamed() {
+        let prog = |n: &str| { let mut u = sd(n, 4000, "dX", "sX"); u.kind = "bin".into(); u.kept = Some(false); u };
+        let names = ["rg", "b1", "b2", "b3", "b4", "b5", "b6", "b7"];
+        let mut b = Baselines::default();
+        for n in names { b.fold(&prog(n)); }
+        let mut units: Vec<UnitSample> = names.iter().map(|n| prog(n)).collect();
+        for i in 0..33 { units.push(s(&format!("lib{}", i), 1, "restored", false)); }
+        let clean = InvocationFacts { fresh_target: true, ..Default::default() };
+        let p = judge_facts(&units, &b, ("i", "build", "x", true, true, 6900), &clean);
+        assert_eq!((p.churn_units, p.remade_units, p.units_restored), (0, 8, 33));
+        assert_eq!(p.levers.len(), 1, "{:?}", p.levers);
+        assert!(p.levers[0].starts_with("the 8 pieces built again are programs"), "{:?}", p.levers);
+        assert!(p.headline.contains("33 pieces from memory, 8 built"), "{}", p.headline);
+        // serde's proc-macro2 asks the compiler three questions on the way (autocfg even invents a new
+        // name each time). They are not pieces, and they must not read as somebody's edit.
+        let mut asked = units.clone();
+        for (i, outcome) in ["compiled", "compiled", "failed"].iter().enumerate() {
+            let mut q = sd("proc-macro2", 30, "dX", &format!("q{}", i));
+            q.crate_name = format!("autocfg_{}", i); q.kind = "probe".into(); q.outcome = outcome.to_string();
+            asked.push(q);
+        }
+        let p = judge_facts(&asked, &b, ("i", "build", "x", true, true, 6900), &clean);
+        assert_eq!((p.units_compiled, p.remade_units, p.probe_failures, p.edited), (8, 8, 1, false));
+        assert!(p.levers[0].starts_with("the 8 pieces built again are programs"), "{:?}", p.levers);
+        let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(is_cargo_unit(&args("--crate-name rg src/main.rs -C metadata=ab12 -C extra-filename=-ab12")));
+        assert!(!is_cargo_unit(&args("--crate-name autocfg_1 --crate-type lib --emit metadata --out-dir /x /x/p.rs")));
+        // Same eight, folder untouched: cargo distrusted them, and then the settings ARE the reason.
+        let p = judge(&units, &b, ("i", "build", "x", true, true, 6900));
+        assert!(p.levers.iter().any(|l| l.contains("fingerprint churn")), "{:?}", p.levers);
+        // A library the cache failed to keep is never excused as a program.
+        let mut lib = sd("a", 1000, "dX", "sX");
+        lib.kept = Some(false);
+        assert!(!lib.never_kept());
+    }
+
+    #[test]
+    fn a_first_build_is_not_called_one_change() {
+        let units: Vec<UnitSample> = (0..10).map(|i| sd(&format!("c{}", i), 1000, "dX", "sX")).collect();
+        let p = judge(&units, &Baselines::default(), ("i", "build", "x", true, true, 18_000));
+        assert_eq!(p.local_rebuilt.len(), 10);
+        assert!(p.levers.is_empty(), "{:?}", p.levers);
+        assert!(p.headline.contains("10 pieces built"), "{}", p.headline);
+        // An edit in c0 that really rebuilds all ten still says so. The nine others look untouched,
+        // because a path dependency keeps its file name, and that must not be read as churn.
+        let mut b = Baselines::default();
+        for u in &units { b.fold(u); }
+        let mut after = units.clone();
+        after[0].src_digest = "sY".into();
+        let p = judge(&after, &b, ("i", "build", "x", true, true, 18_000));
+        assert!(p.edited && p.churn_units == 0, "{:?}", p.levers);
+        assert!(p.levers.iter().any(|l| l.starts_with("10 local crates rebuilt for one change")), "{:?}", p.levers);
+        assert!(!p.levers.iter().any(|l| l.contains("churn")), "{:?}", p.levers);
+        // The same edit after a clean: the rebuilt libraries followed the edit, the cache missed nothing.
+        let clean = InvocationFacts { fresh_target: true, ..Default::default() };
+        let p = judge_facts(&after, &b, ("i", "build", "x", true, true, 18_000), &clean);
+        assert!(!p.levers.iter().any(|l| l.contains("should have remembered")), "{:?}", p.levers);
     }
 
     #[test]

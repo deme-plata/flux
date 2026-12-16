@@ -5,7 +5,7 @@ after each `build | check | test | combo | self`, prints one line on stderr:
 
 ```
   ⏱ ▲ heavier — 3m18s CPU over 9 unit(s); judged work +9.0s vs typical (+29%); sigil-node 42s (typ 30s, +40%) src +6.0 KB
-    ↳ lever: sigil-node grew +6.0 KB and got +40% slower — split the module into its own crate, or …
+    ↳ sigil-node grew +6.0 KB and got +40% slower — split the module into its own crate, or …
 ```
 
 Why: compile time creeps. On sigilgraph a cold `check -p sigil-top` went from 241 s to 356 s
@@ -24,7 +24,7 @@ makes each step visible while the change that caused it is still on screen.
 
 ## Verdicts
 
-`steady` · `▲ heavier` · `▼ lighter` · `◔ learning` (a unit needs 3 prior builds of the same shape)
+`steady` · `▲ heavier` · `▼ lighter` · `◔ learning`, printed as "getting to know this project" (a unit needs 3 prior builds of the same shape)
 · `◌ idle` (nothing compiled; a slow no-op still speaks up) · `✗ failed`.
 
 Regression per unit = ≥1.25× its rolling median (last 24) **and** ≥300 ms, with the tolerance

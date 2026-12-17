@@ -5110,6 +5110,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "flux-guardian"
+version = "0.46.3"
+dependencies = [
+ "blake3",
+ "ed25519-dalek",
+ "hex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "flux-gui"
 version = "0.46.3"
 dependencies = [

@@ -17,6 +17,8 @@
 // `target/flux-cache` is only the last-resort fallback when no HOME exists.
 // Cache entries:    <cache_dir>/objects/<2-char>/<rest>.bin
 
+/// The hash Flux keys everything with, for the crates that stream large files through it (flux-driver).
+pub use blake3;
 use blake3::Hasher;
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};

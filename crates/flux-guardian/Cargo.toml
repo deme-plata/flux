@@ -1,0 +1,19 @@
+[package]
+name = "flux-guardian"
+description = "Run only what its maker signed, and say what you are running. Checks and proves; never steers anything."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+blake3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+# Same major as the rest of Flux and as sigil-top, so no second copy is compiled.
+ed25519-dalek = "2"
+
+[[bin]]
+name = "flux-guardian"
+path = "src/bin/flux-guardian.rs"

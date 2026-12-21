@@ -232,8 +232,8 @@ fn split_dep_paths(rhs: &str) -> Vec<String> {
 /// rustc writes `# env-dep:NAME=VALUE` for a variable it read set and `# env-dep:NAME` for one
 /// it found unset, escaping `\\`, `\n` and `\r` in VALUE. An unreadable blob is a miss.
 /// `OUT_DIR` is exempt: its value is the producing target dir's own build path by design
-/// (cross-target-dir hits depend on it), and what it points at is a dep file, not a string —
-/// known gap: dep files outside the module tree are checked for existence, not content.
+/// (cross-target-dir hits depend on it), and what it points at is a dep file, not a string:
+/// its content is checked by the T6 gate below.
 fn env_deps_match(d_path: &Path) -> bool {
     let Ok(raw) = fs::read_to_string(d_path) else { return false };
     raw.lines().filter_map(|l| l.strip_prefix("# env-dep:")).all(|dep| {
@@ -243,6 +243,207 @@ fn env_deps_match(d_path: &Path) -> bool {
         };
         name == "OUT_DIR" || std::env::var(name).ok() == want
     })
+}
+
+/// T6 sidecar: `<cache_dir>/inputs/<cache_key>` holds `<blake3> <path>` for every file rustc read
+/// that the cache key does not cover.
+fn inputs_sidecar_for(cache_key: &str) -> PathBuf {
+    flux_cache::cache_dir().join("inputs").join(cache_key)
+}
+
+/// Cache T6 (2026-11-05, found while testing a Quillon fix): the key covers the root source file and
+/// every `.rs` under the root's directory. rustc also reads files the key cannot see: assets through
+/// `include_str!` / `include_bytes!`, modules through `#[path]` or `include!` from another directory,
+/// generated code in OUT_DIR. Editing one left the key unchanged, so a library crate was restored from
+/// the OLD compile: a clean build carrying stale content. This lists those files from the dep-info.
+/// Mirrors `module_tree_digest`: a path going through `..`, or through a `target` or hidden directory,
+/// is outside what that digest walks.
+fn unkeyed_inputs(dep_info: &str, src_file: &str) -> Vec<String> {
+    use std::path::Component;
+    let tree = Path::new(src_file).parent();
+    let mut inputs = Vec::new();
+    for line in dep_info.lines() {
+        if line.starts_with('#') { continue; }
+        let Some((_, rhs)) = line.split_once(": ") else { continue };
+        for dep in split_dep_paths(rhs) {
+            let path = Path::new(&dep);
+            let walked = path.extension().map_or(false, |e| e == "rs")
+                && tree.map_or(false, |t| path.starts_with(t))
+                && path.components().all(|c| match c {
+                    Component::ParentDir => false,
+                    Component::Normal(n) => {
+                        let n = n.to_string_lossy();
+                        n != "target" && !n.starts_with('.')
+                    }
+                    _ => true,
+                });
+            if !walked && !inputs.contains(&dep) { inputs.push(dep); }
+        }
+    }
+    inputs
+}
+
+/// T6 store side: record the content of every unkeyed input next to the entry.
+fn record_unkeyed_inputs(cache_key: &str, dep_info_path: &Path, src_file: &str) {
+    let Ok(dep_info) = fs::read_to_string(dep_info_path) else { return };
+    let mut lines = String::new();
+    for dep in unkeyed_inputs(&dep_info, src_file) {
+        if let Some(hash) = flux_cache::hash_file(&dep) {
+            lines.push_str(&format!("{hash} {dep}\n"));
+        }
+    }
+    let side = inputs_sidecar_for(cache_key);
+    if let Some(parent) = side.parent() { fs::create_dir_all(parent).ok(); }
+    fs::write(&side, lines).ok();
+}
+
+/// T6 restore side: do all unkeyed inputs of a stored dep-info still have the content they had at
+/// compile time? A unit with none needs no sidecar, so existing entries for ordinary crates stay valid.
+/// A unit with some and no sidecar was stored before T6: unverifiable, so a miss, never a guess.
+fn unkeyed_inputs_match(stored_dep_info: &Path, src_file: &str, cache_key: &str) -> bool {
+    let Ok(dep_info) = fs::read_to_string(stored_dep_info) else { return false };
+    let inputs = unkeyed_inputs(&dep_info, src_file);
+    if inputs.is_empty() { return true; }
+    let Ok(recorded) = fs::read_to_string(inputs_sidecar_for(cache_key)) else { return false };
+    let want: std::collections::HashMap<&str, &str> = recorded
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(hash, dep)| (dep, hash))
+        .collect();
+    inputs.iter().all(|dep| match (want.get(dep.as_str()), flux_cache::hash_file(dep)) {
+        (Some(expected), Some(now)) => *expected == now,
+        _ => false,
+    })
+}
+
+/// T7 sidecar: `<cache_dir>/native/<cache_key>` holds one digest over every native library this unit could link in.
+fn native_sidecar_for(cache_key: &str) -> PathBuf {
+    flux_cache::cache_dir().join("native").join(cache_key)
+}
+
+/// The directories rustc searches for native libraries: `-L native=DIR`, `-L all=DIR` and a bare `-L DIR`.
+/// `dependency` and `crate` hold Rust crates, which `--extern` and the closure sidecar already pin.
+fn native_search_dirs(args: &[String]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let spec = if args[i] == "-L" { i += 1; args.get(i).map(|s| s.as_str()) } else { args[i].strip_prefix("-L").filter(|v| !v.is_empty()) };
+        i += 1;
+        let Some(spec) = spec else { continue };
+        let dir = match spec.split_once('=') {
+            Some(("dependency" | "crate", _)) => continue,
+            Some(("native" | "all" | "framework", d)) => d,
+            _ => spec,
+        };
+        let dir = PathBuf::from(dir);
+        if !dirs.contains(&dir) { dirs.push(dir); }
+    }
+    dirs
+}
+
+/// Content of a static archive without the parts `ar` fills in anew on every run (date, owner, mode), so a library that
+/// a build script makes again from the same C code counts as the same. Anything that is not a plain archive: all bytes.
+fn native_file_digest(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let mut h = flux_cache::blake3::Hasher::new();
+    const MAGIC: &[u8] = b"!<arch>\n";
+    let mut pos = MAGIC.len();
+    if !bytes.starts_with(MAGIC) {
+        h.update(&bytes);
+        return Some(h.finalize().to_hex().to_string());
+    }
+    while pos < bytes.len() {
+        // 60-byte header: name 16, date 12, uid 6, gid 6, mode 8, size 10, end mark 2
+        let head = bytes.get(pos..pos + 60);
+        let size = head.filter(|x| &x[58..60] == b"`\n")
+            .and_then(|x| std::str::from_utf8(&x[48..58]).ok())
+            .and_then(|x| x.trim().parse::<usize>().ok());
+        let body = size.and_then(|n| bytes.get(pos + 60..(pos + 60).checked_add(n)?));
+        let (Some(head), Some(body)) = (head, body) else {
+            // not laid out the way we read it: take every byte, never a guess
+            let mut all = flux_cache::blake3::Hasher::new();
+            all.update(&bytes);
+            return Some(all.finalize().to_hex().to_string());
+        };
+        h.update(&head[..16]);
+        h.update(&(body.len() as u64).to_le_bytes());
+        h.update(body);
+        pos += 60 + body.len() + body.len() % 2;
+    }
+    Some(h.finalize().to_hex().to_string())
+}
+
+/// Reading a large library again for each of the many crates above it would be slow, so its digest is kept under the
+/// file's identity: path, inode, size, and both change times to the nanosecond.
+fn native_file_digest_remembered(path: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = fs::metadata(path).ok()?;
+        if m.len() < 4 * 1024 * 1024 { return native_file_digest(path); }
+        let id = format!("{}|{}|{}|{}|{}.{}|{}.{}", path.display(), m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+        let memo = flux_cache::cache_dir().join("native-files").join(flux_cache::blake3::hash(id.as_bytes()).to_hex().to_string());
+        if let Ok(d) = fs::read_to_string(&memo) { if d.len() == 64 { return Some(d); } }
+        let d = native_file_digest(path)?;
+        if let Some(parent) = memo.parent() { fs::create_dir_all(parent).ok(); }
+        let tmp = memo.with_extension(format!("tmp.{}", std::process::id()));
+        if fs::write(&tmp, &d).is_ok() { let _ = fs::rename(&tmp, &memo); }
+        Some(d)
+    }
+    #[cfg(not(unix))]
+    { native_file_digest(path) }
+}
+
+/// Which native search directories can put code INTO this unit's `.rlib`. rustc packs a static native library into the
+/// crate that asks for it, never into the crates above it. A unit asks with `-l` (from its build script) or with a
+/// `#[link]` line in its source; the second cannot be seen here, so every directory under the unit's own build-script
+/// folder counts too. The crates above get the same `-L` flags only so the last link can find the files: they are left
+/// alone, and are built again anyway when the library below them comes out different.
+fn native_dirs_to_check(args: &[String], own_out_dir: Option<&Path>) -> Vec<PathBuf> {
+    let asks = args.iter().any(|a| a == "-l" || (a.starts_with("-l") && !a.starts_with("--")));
+    native_search_dirs(args).into_iter()
+        .filter(|d| asks || own_out_dir.map_or(false, |o| d.starts_with(o)))
+        .collect()
+}
+
+/// Cache T7 (2026-12-21, found by the truth test): a crate can carry C code. Its build script makes `libfoo.a`, and rustc
+/// packs that library into the `.rlib`. rustc never lists it in the dep-info and the key drops `-L`, so when only the C
+/// code changed, the old `.rlib` came back with the old C code in it. One digest over every library file this unit can
+/// pack in; `None` when there is none to look at. The directory's own path is left out, so a project built in another
+/// folder still matches. A directory with very many libraries (a system one) is compared by name, size and date instead
+/// of by content.
+fn native_libs_digest(args: &[String]) -> Option<String> {
+    let own = std::env::var_os("OUT_DIR").map(PathBuf::from);
+    let dirs = native_dirs_to_check(args, own.as_deref());
+    if dirs.is_empty() { return None; }
+    let mut h = flux_cache::blake3::Hasher::new();
+    for dir in &dirs {
+        h.update(b"dir\0");
+        let Ok(entries) = fs::read_dir(dir) else { h.update(b"unreadable"); continue };
+        let mut files: Vec<(String, PathBuf)> = entries.flatten()
+            .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
+            .filter(|(n, _)| {
+                n.contains(".so.") || matches!(Path::new(n).extension().and_then(|e| e.to_str()),
+                    Some("a" | "lib" | "o" | "obj" | "so" | "dylib" | "tbd" | "dll"))
+            })
+            .collect();
+        files.sort();
+        let many = files.len() > 200;
+        for (name, path) in files {
+            let what = if many {
+                let m = fs::metadata(&path).ok();
+                let t = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                format!("{:?} {:?}", m.map(|m| m.len()), t)
+            } else {
+                native_file_digest_remembered(&path).unwrap_or_else(|| "unreadable".into())
+            };
+            h.update(name.as_bytes());
+            h.update(b"\0");
+            h.update(what.as_bytes());
+            h.update(b"\0");
+        }
+    }
+    Some(h.finalize().to_hex().to_string())
 }
 
 /// Inverse of rustc's `escape_dep_env` (`\\` → `\`, `\n` → newline, `\r` → CR).
@@ -497,6 +698,22 @@ pub fn collect_outputs(rustc_args: &[String], cache_key: &str) -> flux_cache::Ca
         fs::write(&side, lines).ok();
     }
 
+    // T7: remember which native libraries this unit could have packed in.
+    if !source_hash.is_empty() && !outputs.is_empty() {
+        if let Some(digest) = native_libs_digest(&raw_args) {
+            let side = native_sidecar_for(&source_hash);
+            if let Some(parent) = side.parent() { fs::create_dir_all(parent).ok(); }
+            fs::write(&side, digest).ok();
+        }
+    }
+
+    // T6: remember the content of what rustc read outside the key's reach. Same dep-info as the blob.
+    if !source_hash.is_empty() && outputs.contains_key("d") {
+        if let Some(d_path) = dep_info_dest(&raw_args) {
+            record_unkeyed_inputs(&source_hash, &d_path, &source_file);
+        }
+    }
+
     flux_cache::CacheEntry {
         source_hash: source_hash.clone(),
         args_hash: source_hash,
@@ -580,6 +797,16 @@ pub fn apply_cached_outputs(entry: &flux_cache::CacheEntry, rustc_args: &[String
     let blob_dir = blob_dir_for(&entry.source_hash);
     if let Some(stored_d) = entry.outputs.get("d") {
         if !env_deps_match(&blob_dir.join(stored_d)) { return false; }
+        // Cache T6: same position and same promise for files. See `unkeyed_inputs`.
+        let src_file = rustc_args.iter()
+            .find(|a| a.ends_with(".rs") && !a.starts_with("--"))
+            .map(|s| s.as_str())
+            .unwrap_or("");
+        if !unkeyed_inputs_match(&blob_dir.join(stored_d), src_file, &entry.source_hash) { return false; }
+    }
+    // Cache T7: the native libraries must be the ones this entry was built with. Stored before T7 = cannot be checked = miss.
+    if let Some(now) = native_libs_digest(rustc_args) {
+        if fs::read_to_string(native_sidecar_for(&entry.source_hash)).ok().as_deref() != Some(now.as_str()) { return false; }
     }
     let out_dir = find_out_dir(rustc_args);
     if out_dir.is_empty() { return false; }
@@ -767,6 +994,182 @@ mod tests {
         assert!(restored.contains(out_dir.to_string_lossy().as_ref()), "target side must be rewritten to THIS out-dir");
         assert!(!restored.contains("/OLD/out/"), "producing build's volatile out-dir must be gone");
         assert!(restored.contains("# env-dep:FLUX_T5_ROUNDTRIP=demo"), "env-dep lines must survive verbatim");
+        fs::remove_dir_all(&workspace).ok();
+    }
+
+    /// A compile of `lib.rs` with one extra dependency named in its dep-info. Returns (args, key, out_dir, workspace).
+    fn t6_unit(label: &str, extra_dep: &str) -> (Vec<String>, String, PathBuf, PathBuf) {
+        let workspace = tmp_dir(label);
+        let out_dir = workspace.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        let src_file = workspace.join("src").join("lib.rs");
+        fs::create_dir_all(src_file.parent().unwrap()).unwrap();
+        fs::write(&src_file, b"pub const PAGE: &str = include_str!(\"page.html\");").unwrap();
+        let src_str = src_file.to_string_lossy().to_string();
+        let extra = extra_dep.replace("{ws}", &workspace.to_string_lossy());
+        fs::write(out_dir.join("libt6-a6a6.rmeta"), b"rm").unwrap();
+        fs::write(out_dir.join("libt6-a6a6.rlib"), b"rl").unwrap();
+        fs::write(
+            out_dir.join("t6-a6a6.d"),
+            format!("/OLD/out/libt6-a6a6.rmeta: {src_str} {extra}\n\n{src_str}:\n{extra}:\n"),
+        ).unwrap();
+        let args: Vec<String> = vec![
+            "--crate-name".into(), "t6".into(),
+            "--emit=dep-info,metadata,link".into(),
+            "-C".into(), "extra-filename=-a6a6".into(),
+            "--out-dir".into(), out_dir.to_string_lossy().to_string(),
+            src_str.clone(),
+        ];
+        let key = flux_cache::compute_hash(Some(&src_str), &args);
+        (args, key, out_dir, workspace)
+    }
+
+    fn t6_wipe(out_dir: &Path) {
+        fs::remove_dir_all(out_dir).unwrap();
+        fs::create_dir_all(out_dir).unwrap();
+    }
+
+    /// T6 (2026-11-05): an edited `include_str!` asset must force a recompile. It left the key unchanged, so
+    /// a library crate came back from the cache with the old content in it.
+    #[test]
+    fn included_asset_edit_is_miss() {
+        iso();
+        let _cwd = cwd_guard();
+        let (args, key, out_dir, workspace) = t6_unit("t6asset", "{ws}/src/page.html");
+        let asset = workspace.join("src").join("page.html");
+        fs::write(&asset, b"first").unwrap();
+        let entry = collect_outputs(&args, &key);
+        t6_wipe(&out_dir);
+
+        assert!(apply_cached_outputs(&entry, &args), "unchanged asset: hit");
+        t6_wipe(&out_dir);
+        fs::write(&asset, b"second").unwrap();
+        assert!(!apply_cached_outputs(&entry, &args), "edited asset: must recompile");
+        assert_eq!(fs::read_dir(&out_dir).unwrap().count(), 0, "a refused restore writes nothing");
+        fs::remove_file(&asset).unwrap();
+        assert!(!apply_cached_outputs(&entry, &args), "deleted asset: must recompile");
+        fs::remove_dir_all(&workspace).ok();
+    }
+
+    /// T6: a module from outside the root's directory (`#[path]`, `include!`) is invisible to the key too,
+    /// including one reached through `..`, which looks like it is under `src/`.
+    #[test]
+    fn module_outside_the_tree_edit_is_miss() {
+        iso();
+        let _cwd = cwd_guard();
+        let (args, key, out_dir, workspace) = t6_unit("t6module", "{ws}/src/../outside/m.rs");
+        let module = workspace.join("outside").join("m.rs");
+        fs::create_dir_all(module.parent().unwrap()).unwrap();
+        fs::write(&module, b"pub const V: u8 = 1;").unwrap();
+        let entry = collect_outputs(&args, &key);
+        t6_wipe(&out_dir);
+        assert!(apply_cached_outputs(&entry, &args), "unchanged module: hit");
+        t6_wipe(&out_dir);
+        fs::write(&module, b"pub const V: u8 = 2;").unwrap();
+        assert!(!apply_cached_outputs(&entry, &args), "edited outside module: must recompile");
+        fs::remove_dir_all(&workspace).ok();
+    }
+
+    /// T6: an entry stored before this gate has no sidecar. With unkeyed inputs it cannot be verified: a miss.
+    #[test]
+    fn unkeyed_input_without_sidecar_is_miss() {
+        iso();
+        let _cwd = cwd_guard();
+        let (args, key, out_dir, workspace) = t6_unit("t6legacy", "{ws}/src/page.html");
+        fs::write(workspace.join("src").join("page.html"), b"first").unwrap();
+        let entry = collect_outputs(&args, &key);
+        t6_wipe(&out_dir);
+        fs::remove_file(inputs_sidecar_for(&key)).unwrap();
+        assert!(!apply_cached_outputs(&entry, &args));
+        fs::remove_dir_all(&workspace).ok();
+    }
+
+    /// A tiny `ar` archive with one member; `date` is what a second run of `ar` would write differently.
+    fn t7_archive(path: &Path, member: &[u8], date: &str) {
+        let mut b = b"!<arch>\n".to_vec();
+        b.extend_from_slice(format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "c.o/", date, "0", "0", "100644", member.len()).as_bytes());
+        b.extend_from_slice(member);
+        if member.len() % 2 == 1 { b.push(b'\n'); }
+        fs::write(path, b).unwrap();
+    }
+
+    /// T7: a crate that packs in a C library must be built again when only the C code changed, and must NOT be when the
+    /// same C code was merely compiled again (another date in the archive), also from another folder.
+    #[test]
+    fn changed_c_library_is_miss_and_the_same_one_made_again_is_a_hit() {
+        iso();
+        let _cwd = cwd_guard();
+        let (mut args, key, out_dir, workspace) = t6_unit("t7clib", "{ws}/src/page.html");
+        fs::write(workspace.join("src").join("page.html"), b"same").unwrap();
+        let (native, elsewhere) = (workspace.join("build/one/out"), workspace.join("build/two/out"));
+        fs::create_dir_all(&native).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        t7_archive(&native.join("libc_part.a"), b"code one", "1700000000");
+        args.extend(["-L".to_string(), format!("native={}", native.display()), "-l".into(), "static=c_part".into()]);
+        let entry = collect_outputs(&args, &key);
+        t6_wipe(&out_dir);
+        assert!(apply_cached_outputs(&entry, &args), "unchanged library: hit");
+
+        t6_wipe(&out_dir);
+        t7_archive(&native.join("libc_part.a"), b"code one", "1800000000");
+        assert!(apply_cached_outputs(&entry, &args), "same code, other date: hit");
+
+        t6_wipe(&out_dir);
+        t7_archive(&elsewhere.join("libc_part.a"), b"code one", "1800000000");
+        let at = args.iter().position(|a| a.starts_with("native=")).unwrap();
+        let mut moved = args.clone();
+        moved[at] = format!("native={}", elsewhere.display());
+        assert!(apply_cached_outputs(&entry, &moved), "same code in another folder: hit");
+
+        t6_wipe(&out_dir);
+        t7_archive(&native.join("libc_part.a"), b"code two", "1700000000");
+        assert!(!apply_cached_outputs(&entry, &args), "changed C code: must recompile");
+        assert_eq!(fs::read_dir(&out_dir).unwrap().count(), 0, "a refused restore writes nothing");
+
+        t7_archive(&native.join("libc_part.a"), b"code one", "1700000000");
+        fs::remove_file(native_sidecar_for(&key)).unwrap();
+        assert!(!apply_cached_outputs(&entry, &args), "stored before T7: cannot be checked, must recompile");
+        fs::remove_dir_all(&workspace).ok();
+    }
+
+    /// T7 reads only native search directories, and a damaged archive is compared by all its bytes.
+    #[test]
+    fn native_dirs_and_odd_archives() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(native_libs_digest(&a(&["-L", "dependency=/x/deps", "-L", "crate=/y"])).is_none());
+        assert_eq!(native_search_dirs(&a(&["-L", "native=/n", "-Lall=/m", "-L", "/plain", "-L", "native=/n"])),
+            [PathBuf::from("/n"), PathBuf::from("/m"), PathBuf::from("/plain")]);
+        // a crate above a C library gets its -L flags but packs nothing in: left alone
+        let above = a(&["-L", "dependency=/t/deps", "-L", "native=/t/build/zsys-1/out"]);
+        assert!(native_dirs_to_check(&above, None).is_empty());
+        assert!(native_dirs_to_check(&above, Some(Path::new("/t/build/mine-2/out"))).is_empty());
+        // the crate whose own build script made the library, with and without an -l flag
+        assert_eq!(native_dirs_to_check(&above, Some(Path::new("/t/build/zsys-1/out"))), [PathBuf::from("/t/build/zsys-1/out")]);
+        let cmake = a(&["-L", "native=/t/build/zsys-1/out/lib"]);
+        assert_eq!(native_dirs_to_check(&cmake, Some(Path::new("/t/build/zsys-1/out"))).len(), 1);
+        assert_eq!(native_dirs_to_check(&a(&["-L", "native=/usr/lib", "-lstatic=z"]), None).len(), 1);
+        let d = tmp_dir("t7odd");
+        let (p, q) = (d.join("a.a"), d.join("b.a"));
+        fs::write(&p, b"!<arch>\nthis is no header at all").unwrap();
+        fs::write(&q, b"!<arch>\nthis is no header at ALL").unwrap();
+        assert_ne!(native_file_digest(&p), native_file_digest(&q));
+        fs::remove_dir_all(&d).ok();
+    }
+
+    /// T6 must not cost ordinary crates anything: `.rs` modules under the root are already in the key, so an
+    /// entry for such a unit stays valid with no sidecar at all, and old entries keep hitting after this ships.
+    #[test]
+    fn modules_under_the_root_need_no_sidecar() {
+        iso();
+        let _cwd = cwd_guard();
+        let (args, key, out_dir, workspace) = t6_unit("t6plain", "{ws}/src/sub/mod.rs");
+        let module = workspace.join("src").join("sub").join("mod.rs");
+        fs::create_dir_all(module.parent().unwrap()).unwrap();
+        fs::write(&module, b"pub const V: u8 = 1;").unwrap();
+        let entry = collect_outputs(&args, &key);
+        t6_wipe(&out_dir);
+        fs::remove_file(inputs_sidecar_for(&key)).unwrap();
+        assert!(apply_cached_outputs(&entry, &args));
         fs::remove_dir_all(&workspace).ok();
     }
 

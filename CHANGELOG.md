@@ -1,5 +1,23 @@
 # Flux Foundation — Commit Log & Changelog
 
+## v0.46.4 — A changed embedded file never brings back the old library (2026-12-21)
+
+`fluxc self-update` — please update, this one is about correctness.
+
+- **The mistake.** A library can carry other files inside it: a text or a picture (`include_str!`, `include_bytes!`), a module
+  from another folder (`#[path]`), generated code (`include!`). When only such a file changed, Flux could hand back the
+  library it had built from the old file, without a warning. Plain cargo was right; Flux was not.
+- **The fix.** Flux now remembers the content of every file the compiler read, not only the source files, and checks them
+  before it hands anything back. If it cannot check, it builds.
+- **Who was affected.** Projects where a *library* embeds a file, on 0.36 to 0.46.3. If you are unsure about a program you
+  built, delete the `target` folder, update Flux, and build again.
+- **A new test guards every release**: twelve kinds of change, and after each one the finished program must say what the
+  files say, with the build folder kept and with it deleted.
+
+Also here: the `flux-guardian` crate (run only what its maker signed). `fluxc` itself does not use it yet.
+
+Not in this release: the uncommitted work other lanes keep in the shared tree.
+
 ## v0.46.3 — The hints after a build tell the truth (2026-12-16)
 
 `fluxc self-update`
